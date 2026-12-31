@@ -27,9 +27,9 @@ namespace TDV
 	/// </summary>
 	internal sealed class PhoneUpdater : Updater.ISource
 	{
-		public const string Page = "https://github.com/dark-inversion/three-d-velocity-updated/releases/tag/android-test";
-		private const string downloads = "https://github.com/dark-inversion/three-d-velocity-updated/releases/download/android-test/";
-		internal const string InstallAction = "io.github.darkinversion.threedvelocity.test.INSTALL";
+        public const string Page = "https://github.com/mg-bledig/Three-D-Velocity-Updated/releases/tag/android-test";
+        private const string downloads = "https://github.com/mg-bledig/Three-D-Velocity-Updated/releases/download/android-test/";
+        internal const string InstallAction = "io.github.darkinversion.threedvelocity.test.INSTALL";
 
 		/// <summary>Another address to look at. Only for testing (see MainActivity).</summary>
 		public static string TestAddress;
