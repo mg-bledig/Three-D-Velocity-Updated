@@ -8,7 +8,6 @@
 using System;
 using System.IO;
 using BPCSharedComponent.ExtendedAudio;
-using System.Threading;
 
 namespace TDV
 {
@@ -277,7 +276,6 @@ namespace TDV
 			pointsWorth = 0; //reset the point value
 			if (!Options.isDemo)
 				readFromFile();
-			bool rComplete = (Options.loadedFromMainMenu) ? true : (racingScore >= passingRacingScore);
 			bool dComplete = (Options.loadedFromMainMenu) ? true : (deathMatchScore >= passingDeathMatchScore);
 			// The opening used to play again before every simulation (Dec 2026 forum report).
 			bool opening = StoryProgress.playsOpening(racesComplete, deathMatchesComplete, dComplete);
@@ -492,7 +490,7 @@ namespace TDV
 
 		private static int getNextFighterNumber()
 		{
-			int r = nextFighterNumber+1; // scale from 1 to 6.
+			int r = nextFighterNumber + 1; // scale from 1 to 6.
 			nextFighterNumber = (nextFighterNumber + 1) % 6;
 			return r;
 		}

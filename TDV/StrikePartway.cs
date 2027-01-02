@@ -6,6 +6,7 @@
 * Copyright (C) Munawar Bijani
 *
 * Changes (Dec 31 2026, forum request): new. Joining a co-op strike that is under way.
+* Changes (Jan 2 2027, player request): fighters an enemy carrier launched are not counted among the enemies.
 */
 using System;
 using System.Collections.Generic;
@@ -28,7 +29,7 @@ namespace TDV
 
 		private static volatile Standing standing; // from the network thread, until beginOnline takes it
 		private static volatile bool joinedPartway;
-		private static int goneAtJoining, lostAtJoining;
+		private static int goneAtJoining, requiredGoneAtJoining, lostAtJoining;
 		/// <summary>Online: the mission's objects are in the game.</summary>
 		private static volatile bool begun;
 
@@ -36,7 +37,7 @@ namespace TDV
 		{
 			standing = null;
 			joinedPartway = false;
-			goneAtJoining = lostAtJoining = 0;
+			goneAtJoining = requiredGoneAtJoining = lostAtJoining = 0;
 			begun = false;
 		}
 
@@ -57,10 +58,13 @@ namespace TDV
 				return;
 			joinedPartway = true;
 			startedAtMs = s.startedAtMs;
-			goneAtJoining = s.gone.Count;
+			goneAtJoining = s.gone.FindAll(i => i < current.placedEnemyCount).Count;
+			requiredGoneAtJoining = current.requiredAmong(s.gone);
 			lostAtJoining = s.lostAllies.Count;
-			lock (sync) {
-				foreach (int i in s.gone) {
+			lock (sync)
+			{
+				foreach (int i in s.gone)
+				{
 					goneBeforeArrival.Add(i);
 					StrikeMission.gone.Add(i);
 				}
@@ -75,7 +79,8 @@ namespace TDV
 			if (!p.isAlly && !p.isAlliedGround)
 				return false;
 			int number = (p.isAlly ? 1 : SquadLink.FirstGroundUnit) + nth; // as countTo, createAlly and createAlliedGround number them
-			foreach (StrikeMissionSpec.Placement q in current.placements) {
+			foreach (StrikeMissionSpec.Placement q in current.placements)
+			{
 				if (q == p)
 					break;
 				if (q.isAlly == p.isAlly && q.isAlliedGround == p.isAlliedGround)

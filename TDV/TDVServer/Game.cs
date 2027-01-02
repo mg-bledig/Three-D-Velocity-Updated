@@ -24,17 +24,16 @@
 * Changes (2026, online lag): each pass handles up to MaxPacketsPerPass messages from a player, not one.
 * Changes (Dec 31 2026, forum request): pilots can join a co-op strike under way, or come back to one they dropped out of (canJoinPartway).
 * Changes (Dec 30 2026, co-op allies): allies in co-op strikes: whose game flies them, who leads, and what they destroy (StrikeCrew.cs).
+* Changes (Jan 2 2027, forum request): missions with must kill and don't kill targets.
+* Changes (Jan 2 2027, forum request): missions with a goal area or a game over area (cmd_strikeArea).
 */
 #define SERVER
 using System;
 using System.Diagnostics;
-using System.Collections;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using System.Text;
-using System.Net;
 using System.Net.Sockets;
 
 namespace TDVServer
@@ -71,8 +70,6 @@ namespace TDVServer
 		private bool closed; // the game is over and takes no more players; guarded by returnsLock
 		public event Server.gameFinishedHandler gameFinished;
 		private bool modifiedClientList;
-		private bool requestPause;
-		private bool paused;
 		private bool canEvaluateGameEnd; //if set, conditions to end the game will be evaluated.
 										 //This flag is set either if this is an FFA game, or when the first player is added to a non-FFA game, since end-of-game
 										 //is most often determined by if there are zero players remaining in the game.
@@ -174,6 +171,12 @@ namespace TDVServer
 		public bool hasStrikeAllies { get { return crew != null; } }
 		/// <summary>True for a co-op strike with more than 60 objects, which only games that know them can join.</summary>
 		public bool hasBigStrike { get { return strikeSpec != null && strikeSpec.isBig; } }
+		/// <summary>True if this is a co-op strike with must kill or don't kill targets, which games from before Jan 2027 can't read.</summary>
+		public bool hasStrikeMarks { get { return strikeSpec != null && strikeSpec.hasMarks; } }
+		/// <summary>True if this is a co-op strike with a goal area or a game over area, which older games can't read either.</summary>
+		public bool hasStrikeAreas { get { return strikeSpec != null && strikeSpec.hasAreas; } }
+		/// <summary>True for a co-op strike with bombers, trucks or an enemy carrier, which older games don't know.</summary>
+		public bool hasStrikeUnits { get { return strikeSpec != null && strikeSpec.hasNewUnits; } }
 		/// <summary>True if the host sent this co-op strike's mission from their own computer (it isn't saved on the server).</summary>
 		public bool strikeFromHost;
 		/// <summary>True if the host closed this co-op strike to new pilots once it starts. Those who were in it at the start can still come back.</summary>
@@ -190,7 +193,7 @@ namespace TDVServer
 
 		/// <summary>
 		/// The mission as this pilot's game can read it: older games refuse words they don't know, so they get it without
-		/// respawns, a respawn time, the enemies' jets, skill, ranks or groups. One with allies is only joined by games that know them (Server.joinGame).
+		/// respawns, a respawn time, the enemies' jets, skill, ranks or groups. One with allies, must kill or don't kill targets, or areas is only joined by games that know them (Server.joinGame).
 		/// </summary>
 		private String strikeTextFor(Player p)
 		{
@@ -222,7 +225,8 @@ namespace TDVServer
 				whyNot = "That strike mission is under way, and your version of the game can't join one partway. Update your game to fly in it, or watch it as a spectator.";
 			else if (closedPartway && !strike.hasFlown(pilotKey(p)))
 				whyNot = "The host has closed that mission to new pilots now that it's under way, so you can only watch it.";
-			else {
+			else
+			{
 				int seconds = strike.secondsToRejoin(pilotKey(p), DateTime.UtcNow);
 				if (seconds < 0)
 					whyNot = "You were shot down in that mission and have no respawns left, so you can only watch it.";
@@ -268,7 +272,8 @@ namespace TDVServer
 		/// <returns>False if the game has just ended; the player then stays where they are.</returns>
 		public bool add(Player p, Action accepted = null)
 		{
-			lock (returnsLock) {
+			lock (returnsLock)
+			{
 				if (closed)
 					return false;
 				if (accepted != null)
@@ -291,7 +296,8 @@ namespace TDVServer
 
 		private void enterPendingPlayers()
 		{
-			lock (returnsLock) {
+			lock (returnsLock)
+			{
 				foreach (Player player in returns)
 					unlockedReturns.Add(player);
 				returns.Clear();
@@ -309,10 +315,11 @@ namespace TDVServer
 		/// <param name="p">The Player object representing the connection.</param>
 		private bool add(String tag, Player p)
 		{
-			try {
-				//pauseProcessing();
+			try
+			{
 				output(LoggingLevels.debug, "Adding player " + tag + "...");
-				lock (lockObject) {
+				lock (lockObject)
+				{
 					bool partway = type == GameType.coopStrike && strike != null && gameStarted && p.entryMode != 1;
 					if (partway)
 						strike.rejoin(pilotKey(p));
@@ -325,7 +332,8 @@ namespace TDVServer
 					if (type == GameType.coopStrike && strikeSpec != null)
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_strikeMission, strikeTextFor(p)));
 					//Create local player.
-					if (p.entryMode != 1) {
+					if (p.entryMode != 1)
+					{
 						int maxWeight = 0;
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_position, next++, (short)0));
 						if (p.knowsMissileGuidance) // older games don't know the command
@@ -343,15 +351,19 @@ namespace TDVServer
 
 						//Give this player's info to all players.
 						output(LoggingLevels.debug, "Propogating connection...");
-						if (type != GameType.teamDeath) {
+						if (type != GameType.teamDeath)
+						{
 							propogate(CSCommon.buildCMDString(CSCommon.cmd_distributeServerTag, tag, p.name, (byte)ObjectType.aircraft, (short)0),
 							 p.client);
-						} else { //if team death
+						}
+						else
+						{ //if team death
 							propogate(CSCommon.buildCMDString(CSCommon.cmd_distributeServerTag, tag, p.name, (byte)ObjectType.aircraft, (int)p.team, (short)0),
 					  p.client);
 						}
 						// Then which jet they fly, to the games that understand it.
-						foreach (Player other in clientList.Values) {
+						foreach (Player other in clientList.Values)
+						{
 							if (other != p && other.knowsJets)
 								CSCommon.sendData(other.client, CSCommon.buildCMDString(CSCommon.cmd_jetType, tag, p.flyingJet));
 						}
@@ -359,12 +371,16 @@ namespace TDVServer
 
 					//Give this player info about all other players.
 					output(LoggingLevels.debug, "Sending info about other clients to this client...");
-					foreach (Player player in clientList.Values) {
+					foreach (Player player in clientList.Values)
+					{
 						if (player.entryMode == 1)  //spectator
 							continue;
-						if (type != GameType.teamDeath) {
+						if (type != GameType.teamDeath)
+						{
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_distributeServerTag, player.tag, player.name, (byte)ObjectType.aircraft, (short)0));
-						} else { //if team death
+						}
+						else
+						{ //if team death
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_distributeServerTag, player.tag, player.name, (byte)ObjectType.aircraft,
 								(int)player.team, (short)0));
 						}
@@ -372,33 +388,39 @@ namespace TDVServer
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_jetType, player.tag, player.flyingJet));
 					} //foreach connected player
 
-					foreach (BotInfo info in bots) {
+					foreach (BotInfo info in bots)
+					{
 						// A host coming back after being shot down flies their own bots again.
-						if (info.creator == null || info.creator == tag) {
+						if (info.creator == null || info.creator == tag)
+						{
 							info.creator = tag;
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_createBot, info.id, info.name, (byte)info.objectType));
 							CSCommon.sendData(p.client, new MemoryStream(info.data));
 							output(LoggingLevels.debug, "Created bot " + info.id);
-						} else
+						}
+						else
 							CSCommon.sendData(p.client, buildBotAnnouncement(info.id, info.name, info.objectType));
 					}
-					if (scoring.respawns && p.entryMode != 1) {
+					if (scoring.respawns && p.entryMode != 1)
+					{
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_gameRules, (byte)scoring.rule, scoring.minutes,
 							scoring.target, scoring.secondsLeft(DateTime.UtcNow)));
 						if (gameStarted) // coming back after being shot down: straight into the fight
 							CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_startGame));
 					}
-					if (type == GameType.freeForAll) {
+					if (type == GameType.freeForAll)
+					{
 						output(LoggingLevels.debug, "FFA, Starting local player...");
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_startGame));
 					} //if FFA
-					// A spectator joining a game that's under way: start watching now. Otherwise they'd wait for a start
-					// that has already happened.
+					  // A spectator joining a game that's under way: start watching now. Otherwise they'd wait for a start
+					  // that has already happened.
 					if (type != GameType.freeForAll && gameStarted && p.entryMode == 1)
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_startGame));
 					clientList[tag] = p;
 					updatePlayerNames();
-					if (crew != null && p.entryMode != 1) {
+					if (crew != null && p.entryMode != 1)
+					{
 						if (partway)
 							changeCrew(() => crew.add(tag, p.onPhone)); // they lead if everyone else is down for good
 						else
@@ -406,7 +428,8 @@ namespace TDVServer
 					}
 					if (crew != null)
 						sendCrew(p.client);
-					if (partway) {
+					if (partway)
+					{
 						// How the mission stands, then straight in.
 						CSCommon.sendData(p.client, strikeStanding(DateTime.UtcNow));
 						if (squadState != null)
@@ -414,7 +437,8 @@ namespace TDVServer
 						CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_startGame));
 					}
 					lock (participants)
-						if (p.entryMode != 1 && !participants.Contains(p)) {
+						if (p.entryMode != 1 && !participants.Contains(p))
+						{
 							// Back in a co-op strike after logging on again: one pilot, who gets one result.
 							if (partway)
 								participants.RemoveAll(old => pilotKey(old) == pilotKey(p));
@@ -436,10 +460,10 @@ namespace TDVServer
 				if (type != GameType.freeForAll && !canEvaluateGameEnd
 					&& (type == GameType.teamDeath && getNumberOfTeams() >= 2 || type != GameType.teamDeath))
 					canEvaluateGameEnd = true;
-				//resumeProcessing();
 				return true;
 			}
-			catch (Exception e) {
+			catch (Exception e)
+			{
 				output(LoggingLevels.error, e.Message + Environment.NewLine + e.StackTrace);
 			}
 			return false;
@@ -461,24 +485,29 @@ namespace TDVServer
 		private void startMonitoringForData()
 		{
 			const int waitTime = 10;
-			while (true) {
-				try {
+			while (true)
+			{
+				try
+				{
 					if (returns.Count > 0)
 						enterPendingPlayers();
-					//pause();
-					lock (lockObject) {
+					lock (lockObject)
+					{
 						modifiedClientList = false;
 						// Work on a copy so players can leave or be disconnected while we go through the list.
-						foreach (String s in clientList.Keys.ToList()) {
+						foreach (String s in clientList.Keys.ToList())
+						{
 							Player player;
 							if (!clientList.TryGetValue(s, out player))
 								continue; // Removed by an earlier player's command this pass.
-							try {
+							try
+							{
 								if (!CSCommon.isLiveConnection(player.client))
 									dropPlayer(s, player.name, "has been unexpectedly disconnected.");
 								else if (player.processKick())
 									dropPlayer(s, player.name, "has been removed from the server by an admin.", false);
-								else {
+								else
+								{
 									// Handle everything this player has sent since the last pass (up to a limit, so one
 									// player can't hold up the rest). One message per pass fell behind once players
 									// sent faster than the loop went round.
@@ -491,7 +520,8 @@ namespace TDVServer
 											sendVoice(s, queued);
 								}
 							}
-							catch (Exception e) {
+							catch (Exception e)
+							{
 								// A broken connection or bad data from one player only affects that player.
 								output(LoggingLevels.error, "Error handling data from " + player.name + "; disconnecting them. "
 									+ e.GetType().Name + ": " + e.Message + e.StackTrace);
@@ -505,7 +535,8 @@ namespace TDVServer
 					checkStrike();
 					checkCrew();
 					checkTeamDeath();
-					if (isGameEnd()) {
+					if (isGameEnd())
+					{
 						output(LoggingLevels.debug, "Doing game ended routine");
 						if (type == GameType.race)
 							sendRaceResults(); // does nothing if they were sent already
@@ -519,8 +550,10 @@ namespace TDVServer
 							sendMessage("The game has ended because " + reason, null);
 						// Everyone still here goes back to the hangar, spectators included.
 						propogate(CSCommon.buildCMDString(CSCommon.cmd_gameEnded), null);
-						while (clientList.Count != 0) {
-							foreach (String s in clientList.Keys) {
+						while (clientList.Count != 0)
+						{
+							foreach (String s in clientList.Keys)
+							{
 								removeFromGame(s, true, DisconnectMethod.midGame); //remove clients one by one
 								break; //release enumerator
 							} //foreach
@@ -532,7 +565,8 @@ namespace TDVServer
 					} //if game ended
 					sendCriticalMessage();
 				}
-				catch (Exception e) {
+				catch (Exception e)
+				{
 					output(LoggingLevels.error, e.Message + e.StackTrace);
 					setForceGameEnd("there was a problem with the game.");
 					Thread.Sleep(waitTime); // Don't spin at full CPU if the same error repeats.
@@ -549,11 +583,13 @@ namespace TDVServer
 			// Only for a pilot whose game can join a strike under way.
 			if (mayReturn && strike != null && gameStarted && clientList.TryGetValue(tag, out Player lost) && lost.knowsStrikePartway && participants.Contains(lost))
 				strike.lostConnection(pilotKey(lost), DateTime.UtcNow);
-			try {
+			try
+			{
 				if (clientList.ContainsKey(tag))
 					removeFromGame(tag, false, DisconnectMethod.midGame);
 			}
-			catch (Exception e) {
+			catch (Exception e)
+			{
 				output(LoggingLevels.error, "Error removing " + name + ": " + e.Message + e.StackTrace);
 				Player broken;
 				if (clientList.TryGetValue(tag, out broken))
@@ -586,29 +622,36 @@ namespace TDVServer
 			sbyte c = 0;
 			long start = 0L;
 			byte command = 0;
-			try {
-				while (rcvData.BaseStream.Length > rcvData.BaseStream.Position) {
+			try
+			{
+				while (rcvData.BaseStream.Length > rcvData.BaseStream.Position)
+				{
 					start = rcvData.BaseStream.Position;
 					c = rcvData.ReadSByte();
 					if (c > 4)
 						return true;
-					if (c == 1) {
+					if (c == 1)
+					{
 						command = rcvData.ReadByte();
 						if (ServerCommands.TryHandle(command, rcvData, clientList[tag]))
 							continue;
 
-						switch (command) {
+						switch (command)
+						{
 							case CSCommon.cmd_createBot:
 								//The player who creates the bot will spawn a thread to control them.
-								if (bots.Count >= Limits.MaxBotsPerGame) {
+								if (bots.Count >= Limits.MaxBotsPerGame)
+								{
 									CSCommon.sendData(client, CSCommon.buildCMDString(CSCommon.cmd_serverMessage, "This game already has " + Limits.MaxBotsPerGame + " bots, the most it can have."));
 									break;
 								}
-								if (type == GameType.coopStrike) {
+								if (type == GameType.coopStrike)
+								{
 									CSCommon.sendData(client, CSCommon.buildCMDString(CSCommon.cmd_serverMessage, "Bots can't fly strike missions. Invite other pilots instead."));
 									break;
 								}
-								if (type == GameType.race && gameStarted) {
+								if (type == GameType.race && gameStarted)
+								{
 									CSCommon.sendData(client, CSCommon.buildCMDString(CSCommon.cmd_serverMessage, "Bots can only join a race before it starts."));
 									break;
 								}
@@ -631,14 +674,16 @@ namespace TDVServer
 								Server.sendPlayerList(client);
 								break;
 
-							case CSCommon.cmd_privateMessage: {
+							case CSCommon.cmd_privateMessage:
+								{
 									String pmTag = rcvData.ReadString();
 									String pmName = rcvData.ReadString();
 									Server.deliverPrivateMessage(clientList[tag], pmTag, pmName, rcvData.ReadString());
 									break;
 								}
 
-							case CSCommon.cmd_setGameRules: {
+							case CSCommon.cmd_setGameRules:
+								{
 									byte rule = rcvData.ReadByte();
 									int ruleMinutes = rcvData.ReadInt32();
 									int ruleTarget = rcvData.ReadInt32();
@@ -651,18 +696,21 @@ namespace TDVServer
 
 							case CSCommon.cmd_requestStartGame:
 								// Only the host starts a game. A game that thought it was the host's could start someone else's.
-								if (!clientList[tag].host) {
+								if (!clientList[tag].host)
+								{
 									CSCommon.sendResponse(client, gameStarted);
 									break;
 								}
 								if (type == GameType.oneOnOne && (clientList.Count + bots.Count) > 1)
 									gameStarted = true;
-								if (type == GameType.race && (clientList.Values.Count(r => r.entryMode != 1) + bots.Count) > 1) {
+								if (type == GameType.race && (clientList.Values.Count(r => r.entryMode != 1) + bots.Count) > 1)
+								{
 									gameStarted = true;
 									referee.begin(DateTime.UtcNow);
 									sendMessage("The race on " + raceTrack.name + " has started: " + raceLaps + (raceLaps == 1 ? " lap." : " laps."), null);
 								}
-								if (type == GameType.coopStrike && !gameStarted) {
+								if (type == GameType.coopStrike && !gameStarted)
+								{
 									// A co-op strike can be flown alone too.
 									foreach (Player pilot in clientList.Values.Where(v => v.entryMode != 1))
 										strike.tookOff(pilotKey(pilot));
@@ -672,14 +720,17 @@ namespace TDVServer
 										sendCrew(null); // before anyone's allies appear
 									sendMessage("The strike mission " + strike.mission.name + " has started.", null);
 								}
-								if (type == GameType.teamDeath) {
+								if (type == GameType.teamDeath)
+								{
 									if (getNumberOfTeams() >= 2)
 										gameStarted = true;
 								} //if team death
 								CSCommon.sendResponse(client, gameStarted);
-								if (gameStarted) {
+								if (gameStarted)
+								{
 									propogate(CSCommon.buildCMDString(CSCommon.cmd_startGame), client);
-									if (scoring.startedAt == DateTime.MinValue) {
+									if (scoring.startedAt == DateTime.MinValue)
+									{
 										scoring.startedAt = DateTime.UtcNow;
 										if (scoring.respawns) // now with the time left
 											propogate(CSCommon.buildCMDString(CSCommon.cmd_gameRules, (byte)scoring.rule, scoring.minutes,
@@ -700,7 +751,8 @@ namespace TDVServer
 								//The client sending this command is the loser.
 								int amount = recordWin(winner.tag, tag);
 								CSCommon.sendData(winner.client, CSCommon.buildCMDString(CSCommon.cmd_newval, amount));
-								if (scoring.respawns && gameStarted && !forceGameEnd) {
+								if (scoring.respawns && gameStarted && !forceGameEnd)
+								{
 									int k = scoring.addKill(winner.name);
 									sendMessage(winner.name + " has " + k + (k == 1 ? " kill" : " kills")
 										+ (scoring.rule == ScoringRule.killTarget ? " of " + scoring.target : "") + ".", null);
@@ -709,14 +761,19 @@ namespace TDVServer
 								}
 								break;
 
-							case CSCommon.cmd_strikeDestroyed: {
+							case CSCommon.cmd_strikeDestroyed:
+								{
 									int enemy = rcvData.ReadInt16();
+									// With must kill or don't kill targets it matters whether a pilot did it. Only games that send this fly them.
+									bool byNobody = hasStrikeMarks && rcvData.ReadByte() != 0;
 									if (type != GameType.coopStrike || strike == null || forceGameEnd)
 										break;
 									if (crew != null)
 										break; // they come as cmd_strikeSquad, with who did it
 									String pilot = clientList[tag].name;
-									if (strike.destroy(enemy, pilot))
+									if (byNobody)
+										pilot = "";
+									if (byNobody ? strike.destroyUncredited(enemy, false) : strike.destroy(enemy, pilot))
 										propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeDestroyed, (short)enemy, pilot), client);
 									break;
 								}
@@ -731,7 +788,12 @@ namespace TDVServer
 									propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeCarrierReached, clientList[tag].name), client);
 								break;
 
-							case CSCommon.cmd_strikeWatch: {
+							case CSCommon.cmd_strikeArea:
+								handleArea(tag, rcvData);
+								break;
+
+							case CSCommon.cmd_strikeWatch:
+								{
 									// Shot down in a co-op strike: they stay in it to watch, and no longer count as a pilot
 									// (so "no pilots are left" still ends it), but they still get the result and the credit.
 									Player watcher = clientList[tag];
@@ -777,10 +839,13 @@ namespace TDVServer
 							case CSCommon.cmd_chat:
 								bool isPrivate = rcvData.ReadBoolean();
 								String chatMsg = null;
-								if (isPrivate) {
+								if (isPrivate)
+								{
 									String recipient = rcvData.ReadString();
 									Server.deliverPrivateMessage(clientList[tag], recipient, null, rcvData.ReadString());
-								} else {
+								}
+								else
+								{
 									chatMsg = Limits.Clean(rcvData.ReadString());
 									if (Limits.AllowMessage(clientList[tag]))
 										sendChatMessage(tag, chatMsg, MessageType.normal);
@@ -789,7 +854,8 @@ namespace TDVServer
 								}
 								break;
 
-							case CSCommon.cmd_serverMessage: {
+							case CSCommon.cmd_serverMessage:
+								{
 									// Games send these for flight events ("X was shot down by Y", "X's engine exploded"), which
 									// always start with the name of a player or bot in this game. Anything else could be a
 									// player pretending to be the server or an admin, so it is dropped.
@@ -818,12 +884,14 @@ namespace TDVServer
 								return true; //no need to process data further.
 						} //switch
 					} //if explicit command
-					else {
+					else
+					{
 						// The update's size counts from its first byte. Check it against what actually arrived before
 						// using it: a made-up size used to make the server set aside (and forward to everyone) up to 4 GB.
 						uint updateSize = rcvData.ReadUInt32();
 						long available = rcvData.BaseStream.Length - start;
-						if (updateSize < 1 + sizeof(uint) + 1 || updateSize > available) {
+						if (updateSize < 1 + sizeof(uint) + 1 || updateSize > available)
+						{
 							output(LoggingLevels.error, "Ignored a malformed update from " + clientList[tag].name + ": size " + updateSize
 								+ ", but " + available + " bytes arrived.");
 							return true;
@@ -834,12 +902,14 @@ namespace TDVServer
 						rcvData.BaseStream.Read(buffer, 0, buffer.Length);
 						rcvData.BaseStream.Position = afterSize;
 						string id = rcvData.ReadString();
-						if (crew != null && (c == 2 || c == 3) && isMissionAircraft(id) && (!gameStarted || crew.flyer != tag)) {
+						if (crew != null && (c == 2 || c == 3) && isMissionAircraft(id) && (!gameStarted || crew.flyer != tag))
+						{
 							// Only one game flies the mission's aircraft; this one was replaced and doesn't know it yet. (Any game says what hit its own jet.)
 							rcvData.BaseStream.Position = start + updateSize;
 							continue;
 						}
-						if ((c == 2 || c == 3) && !(crew != null && isMissionAircraft(id)) && !checkUpdate(tag, id, buffer)) {
+						if ((c == 2 || c == 3) && !(crew != null && isMissionAircraft(id)) && !checkUpdate(tag, id, buffer))
+						{
 							rcvData.BaseStream.Position = start + updateSize;
 							continue; // Dropped by the anti-cheat (only when it is enforcing).
 						}
@@ -847,10 +917,12 @@ namespace TDVServer
 							followRacer(tag, id, buffer);
 						bool updateBot = false;
 						int botIndex = 0;
-						if (c == 3) {
-							if ((botIndex = getBot(id)) > -1) {
+						if (c == 3)
+						{
+							if ((botIndex = getBot(id)) > -1)
+							{
 								rcvData.ReadUInt16(); //passed numArgs
-								// Next, get bot's damage value
+													  // Next, get bot's damage value
 								while (rcvData.ReadSByte() != 1) ;
 								int botDamage = rcvData.ReadInt32();
 								if (botDamage > 0)
@@ -867,7 +939,8 @@ namespace TDVServer
 					} //if something else besides cmd_command.
 				} //foreach serverCommand
 			}
-			catch (Exception e) {
+			catch (Exception e)
+			{
 				output(LoggingLevels.error, "Error while reading data from " + tag + ". Char = " + c + Environment.NewLine + "Last command: " + command + Environment.NewLine + "Stack trace: " + e.Message + e.StackTrace);
 			} //catch
 			return true;
@@ -880,7 +953,8 @@ namespace TDVServer
 		{
 			if (!clientList.TryGetValue(sender, out Player from))
 				return;
-			foreach (Player p in clientList.Values) {
+			foreach (Player p in clientList.Values)
+			{
 				if (p == from)
 					continue;
 				if (type == GameType.teamDeath && p.team != from.team)
@@ -896,7 +970,8 @@ namespace TDVServer
 		/// <param name="exclude">Null if all clients should get this data</param>
 		private void propogate(MemoryStream stream, TcpClient exclude)
 		{
-			foreach (Player p in clientList.Values) {
+			foreach (Player p in clientList.Values)
+			{
 				if (p.client != exclude)
 					CSCommon.sendData(p.client, stream);
 			}
@@ -926,10 +1001,12 @@ namespace TDVServer
 				return true;
 			Player sender = clientList[tag];
 			FlightUpdate parsed;
-			try {
+			try
+			{
 				parsed = FlightUpdate.Parse(update);
 			}
-			catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException) {
+			catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException)
+			{
 				output(LoggingLevels.debug, "Couldn't read an update from " + sender.name + " for the anti-cheat: " + e.Message);
 				return AntiCheat.Mode != AntiCheatMode.enforce;
 			}
@@ -950,16 +1027,22 @@ namespace TDVServer
 			if (!objectsFlownBy(tag).Contains(id))
 				return;
 			FlightUpdate u;
-			try {
+			try
+			{
 				u = FlightUpdate.Parse(update);
 			}
-			catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException) {
+			catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException)
+			{
 				return;
 			}
-			foreach (RaceReferee.RaceEvent e in referee.update(id, u.X, u.Y, u.Direction, u.OnRunway, DateTime.UtcNow)) {
-				if (e.kind == RaceReferee.EventKind.lap) {
+			foreach (RaceReferee.RaceEvent e in referee.update(id, u.X, u.Y, u.Direction, u.OnRunway, DateTime.UtcNow))
+			{
+				if (e.kind == RaceReferee.EventKind.lap)
+				{
 					sendMessage(e.name + " is on lap " + e.number + (e.number == raceLaps ? ", the last lap." : "."), null);
-				} else {
+				}
+				else
+				{
 					propogate(CSCommon.buildCMDString(CSCommon.cmd_raceFinished, e.id, e.name, (byte)Math.Min(e.number, 255), (int)e.time.TotalMilliseconds), null);
 					output(LoggingLevels.info, e.name + " finished the race " + RaceReferee.placeName(e.number).ToLowerInvariant() + " in " + RaceReferee.timeText(e.time));
 				}
@@ -979,12 +1062,16 @@ namespace TDVServer
 			String text = "Race results on " + raceTrack.name + ": " + String.Join(" ", lines);
 			MemoryStream message = CSCommon.buildCMDString(CSCommon.cmd_serverMessage, text);
 			byte[] bytes = message.ToArray();
-			foreach (Player p in participants) {
-				if (p.client != null && CSCommon.isLiveConnection(p.client)) {
-					try {
+			foreach (Player p in participants)
+			{
+				if (p.client != null && CSCommon.isLiveConnection(p.client))
+				{
+					try
+					{
 						CSCommon.sendData(p.client, new MemoryStream(bytes));
 					}
-					catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException) {
+					catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException)
+					{
 						// They just left; the results are in the log anyway.
 					}
 				}
@@ -993,7 +1080,8 @@ namespace TDVServer
 			int humans = referee.all.Count(r => r.human);
 			if (referee.all.Count() < 2)
 				return; // A race against nobody doesn't count.
-			foreach (RaceReferee.Racer r in referee.all) {
+			foreach (RaceReferee.Racer r in referee.all)
+			{
 				if (!r.human)
 					continue;
 				Player p = participants.FirstOrDefault(x => x.tag == r.id);
@@ -1012,7 +1100,8 @@ namespace TDVServer
 			from.knowsCockpit = true;
 			if (m == null)
 				return;
-			if (m.What == CSCommon.cockpit_watch) {
+			if (m.What == CSCommon.cockpit_watch)
+			{
 				if (from.entryMode != 1)
 					return;
 				String before = from.watching;
@@ -1020,11 +1109,14 @@ namespace TDVServer
 				if (before != from.watching)
 					tellIfWatched(before);
 				tellIfWatched(from.watching);
-			} else if (m.What == CSCommon.cockpit_data) {
+			}
+			else if (m.What == CSCommon.cockpit_data)
+			{
 				if (from.entryMode == 1 || !objectsFlownBy(tag).Contains(m.Id))
 					return;
 				MemoryStream data = null;
-				foreach (Player p in clientList.Values) {
+				foreach (Player p in clientList.Values)
+				{
 					if (p.entryMode != 1 || p.watching != m.Id)
 						continue;
 					if (data == null)
@@ -1039,7 +1131,8 @@ namespace TDVServer
 		{
 			if (id == null)
 				return;
-			if (!clientList.TryGetValue(id, out Player pilot)) {
+			if (!clientList.TryGetValue(id, out Player pilot))
+			{
 				String flownBy = bots.FirstOrDefault(b => b.id == id)?.creator;
 				if (flownBy == null || !clientList.TryGetValue(flownBy, out pilot))
 					return;
@@ -1065,7 +1158,8 @@ namespace TDVServer
 		private bool startsWithParticipant(String text)
 		{
 			IEnumerable<String> names = clientList.Values.Select(p => p.name).Concat(bots.Select(b => b.name));
-			foreach (String name in names) {
+			foreach (String name in names)
+			{
 				if (String.IsNullOrEmpty(name) || text.Length <= name.Length)
 					continue;
 				char next = text[name.Length];
@@ -1102,7 +1196,8 @@ namespace TDVServer
 			strike?.leave(pilotKey(leaving));
 			// Shot down in a game with respawns: they'll be back, so the game goes on, even for the host.
 			bool comingBack = scoring.respawns && gameStarted && d == DisconnectMethod.gameEnded && keepOnServer && !forceGameEnd;
-			if (comingBack) {
+			if (comingBack)
+			{
 				leaving.respawnGame = this;
 				lastRespawnLeave = DateTime.UtcNow;
 			}
@@ -1120,7 +1215,8 @@ namespace TDVServer
 			shotDown.Remove(tag);
 			tellIfWatched(wasWatching);
 			updatePlayerNames();
-			if (!keepOnServer) {
+			if (!keepOnServer)
+			{
 				Server.closeQuietly(leaving.client); // Otherwise the dropped connection is never closed.
 				VoiceRelay.Unregister(leaving);
 			}
@@ -1139,17 +1235,21 @@ namespace TDVServer
 			// Spectators don't count: one leaving doesn't end a team death, and a death match is down to its last jet
 			// when one pilot is left, however many are watching.
 			List<Player> pilotsLeft = clientList.Values.Where(p => p.entryMode != 1).ToList();
-			if (wasSpectator) {
+			if (wasSpectator)
+			{
 				// a spectator leaving changes nothing for the pilots
-			} else if (type == GameType.teamDeath && !outOfMatch)
+			}
+			else if (type == GameType.teamDeath && !outOfMatch)
 				forceGameEnd = true;
-			else if (type == GameType.oneOnOne && pilotsLeft.Count == 1 && !scoring.respawns) {
+			else if (type == GameType.oneOnOne && pilotsLeft.Count == 1 && !scoring.respawns)
+			{
 				// Last jet standing: say who it is.
 				Player last = pilotsLeft[0];
 				if (!forceGameEnd && gameStarted && last.entryMode != 1 && participants.Count >= 2)
 					resultMessage = last.name + " is the last jet standing and wins!";
 				forceGameEnd = true;
-			} else if (type == GameType.oneOnOne && !comingBack && !forceGameEnd && pilotsLeft.Count > 1)
+			}
+			else if (type == GameType.oneOnOne && !comingBack && !forceGameEnd && pilotsLeft.Count > 1)
 				clearBotsFromPlayer(tag); // the others fight on, so someone else flies this pilot's bots
 		}
 
@@ -1172,7 +1272,8 @@ namespace TDVServer
 			String[] names = playerNames;
 			if (names.Length == 0)
 				r += "0 participants";
-			else {
+			else
+			{
 				foreach (String name in names)
 					r += name + ", ";
 			}
@@ -1195,7 +1296,8 @@ namespace TDVServer
 		/// </summary>
 		private static TeamColors teamOf(ObjectType objectType)
 		{
-			switch (objectType) {
+			switch (objectType)
+			{
 				case ObjectType.carrierBlue:
 					return TeamColors.blue;
 				case ObjectType.carrierGreen:
@@ -1229,7 +1331,8 @@ namespace TDVServer
 			if (type == GameType.freeForAll)
 				return false;
 			// No pilots left (spectators alone don't keep a game going).
-			if (!clientList.Values.Any(p => p.entryMode != 1)) {
+			if (!clientList.Values.Any(p => p.entryMode != 1))
+			{
 				// A co-op strike goes on while a pilot can still come back. checkStrike ends it, with the result.
 				if (type == GameType.coopStrike && strike != null && gameStarted)
 					return false;
@@ -1238,7 +1341,8 @@ namespace TDVServer
 					return false;
 				return true;
 			}
-			if (type == GameType.race && referee != null && referee.over(DateTime.UtcNow)) {
+			if (type == GameType.race && referee != null && referee.over(DateTime.UtcNow))
+			{
 				sendRaceResults();
 				setForceGameEnd("the race is over.");
 				return true;
@@ -1263,19 +1367,22 @@ namespace TDVServer
 			if (!scoring.respawns || !gameStarted || forceGameEnd)
 				return;
 			DateTime now = DateTime.UtcNow;
-			if (scoring.isOver(now)) {
+			if (scoring.isOver(now))
+			{
 				endWithResult();
 				return;
 			}
 			int pilots = clientList.Values.Count(p => p.entryMode != 1);
 			bool someoneComingBack = (now - lastRespawnLeave).TotalSeconds < RespawnWaitSeconds;
-			if (pilots > 1 || someoneComingBack) {
+			if (pilots > 1 || someoneComingBack)
+			{
 				aloneSince = DateTime.MinValue;
 				return;
 			}
 			if (aloneSince == DateTime.MinValue)
 				aloneSince = now;
-			else if ((now - aloneSince).TotalSeconds >= AloneSeconds) {
+			else if ((now - aloneSince).TotalSeconds >= AloneSeconds)
+			{
 				reason = null;
 				endWithResult("Everyone else has left. ");
 			}
@@ -1297,7 +1404,8 @@ namespace TDVServer
 			Player pilot = clientList[tag];
 			if (pilot.entryMode != 1)
 				return;
-			if (!strike.respawn(pilotKey(pilot), DateTime.UtcNow)) {
+			if (!strike.respawn(pilotKey(pilot), DateTime.UtcNow))
+			{
 				CSCommon.sendData(client, strikeRespawnMessage(pilot, StrikeRespawnStatus.waiting));
 				return;
 			}
@@ -1365,7 +1473,8 @@ namespace TDVServer
 			if (crew == null || forceGameEnd)
 				return;
 			DateTime now = DateTime.UtcNow;
-			lock (lockObject) {
+			lock (lockObject)
+			{
 				if (crew.pingDue(now, out int number))
 					propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeSquad, CSCommon.squad_ping, number), null);
 				if (!gameStarted)
@@ -1383,8 +1492,10 @@ namespace TDVServer
 			byte what = r.ReadByte();
 			DateTime now = DateTime.UtcNow;
 			bool flying = crew != null && gameStarted && !forceGameEnd && crew.flyer == tag;
-			switch (what) {
-				case CSCommon.squad_kill: {
+			switch (what)
+			{
+				case CSCommon.squad_kill:
+					{
 						int enemy = r.ReadInt16();
 						String by = r.ReadString();
 						if (crew == null || !gameStarted || forceGameEnd)
@@ -1392,10 +1503,11 @@ namespace TDVServer
 						TDV.StrikeMissionSpec.Placement p = strikeSpec.enemyAt(enemy);
 						if (p == null || (p.isAircraft && !flying))
 							break; // the aircraft are flown by one game, which says what happens to them
-						if (!flying)
+						if (!flying && !by.StartsWith("+")) // an allied ground unit destroys things in everyone's own game too
 							by = by.Length == 0 ? "" : tag; // everyone's own game decides what they hit on the ground
 						String name = by;
-						if (by.Length > 0 && !by.StartsWith("+")) {
+						if (by.Length > 0 && !by.StartsWith("+"))
+						{
 							lock (participants)
 								name = participants.FirstOrDefault(x => x.tag == by)?.name;
 							if (name == null)
@@ -1405,7 +1517,8 @@ namespace TDVServer
 							propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeSquad, CSCommon.squad_kill, (short)enemy, by, name), client);
 						break;
 					}
-				case CSCommon.squad_news: {
+				case CSCommon.squad_news:
+					{
 						byte ally = r.ReadByte(), news = r.ReadByte();
 						String by = r.ReadString();
 						if (!flying)
@@ -1415,7 +1528,8 @@ namespace TDVServer
 						propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeSquad, CSCommon.squad_news, ally, news, by), client);
 						break;
 					}
-				case CSCommon.squad_state: {
+				case CSCommon.squad_state:
+					{
 						String state = r.ReadString();
 						if (!flying)
 							break;
@@ -1423,20 +1537,23 @@ namespace TDVServer
 						propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeSquad, CSCommon.squad_state, state), client);
 						break;
 					}
-				case CSCommon.squad_order: {
+				case CSCommon.squad_order:
+					{
 						String order = r.ReadString();
 						// One who is down keeps the lead, but can't give orders until they're back.
 						if (crew != null && gameStarted && !forceGameEnd && crew.leader == tag && clientList[tag].entryMode != 1)
 							propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeSquad, CSCommon.squad_order, order), null);
 						break;
 					}
-				case CSCommon.squad_second: {
+				case CSCommon.squad_second:
+					{
 						String second = r.ReadString();
 						if (crew != null)
 							changeCrew(() => crew.chooseSecond(tag, second));
 						break;
 					}
-				case CSCommon.squad_ping: {
+				case CSCommon.squad_ping:
+					{
 						int number = r.ReadInt32();
 						crew?.answered(tag, number, now);
 						break;
@@ -1452,7 +1569,8 @@ namespace TDVServer
 		{
 			List<int> gone = strike.destroyedIndices();
 			MemoryStream lists = new MemoryStream();
-			using (BinaryWriter w = new BinaryWriter(lists, System.Text.Encoding.UTF8, true)) {
+			using (BinaryWriter w = new BinaryWriter(lists, System.Text.Encoding.UTF8, true))
+			{
 				w.Write((short)gone.Count);
 				foreach (int i in gone)
 					w.Write((short)i);
@@ -1462,6 +1580,56 @@ namespace TDVServer
 			}
 			return CSCommon.buildCMDString(CSCommon.cmd_strikeStanding, (int)Math.Min(Int32.MaxValue, strike.minutes(now) * 60000.0),
 				strike.isCarrierSunk, lists);
+		}
+
+		/// <summary>A game says its pilot entered or left the goal area, or that somebody entered the game over area (cmd_strikeArea).</summary>
+		private void handleArea(String tag, BinaryReader r)
+		{
+			byte what = r.ReadByte();
+			if (what == CSCommon.area_convoy)
+			{
+				bool there = r.ReadBoolean();
+				if (type == GameType.coopStrike && strike != null && gameStarted && !forceGameEnd && resultMessage == null && crew != null && crew.flyer == tag)
+					strike.convoy(there); // the game that flies the allies knows
+				return;
+			}
+			if (what == CSCommon.area_carrierHit)
+			{
+				short ship = r.ReadInt16(), amount = r.ReadInt16();
+				if (type == GameType.coopStrike && strike != null && gameStarted && !forceGameEnd && resultMessage == null
+					&& amount > 0 && strikeSpec.enemyAt(ship)?.kind == TDV.StrikeMissionSpec.Kind.enemycarrier)
+					propogate(CSCommon.buildCMDString(CSCommon.cmd_strikeArea, CSCommon.area_carrierHit, ship, amount), clientList[tag].client);
+				return;
+			}
+			bool isGoal = what == CSCommon.area_goal;
+			bool inside = false;
+			byte who = 0;
+			short enemy = -1;
+			if (isGoal)
+				inside = r.ReadBoolean();
+			else
+			{
+				who = r.ReadByte();
+				enemy = r.ReadInt16();
+			}
+			if (type != GameType.coopStrike || strike == null || !gameStarted || forceGameEnd || resultMessage != null)
+				return;
+			Player p = clientList[tag];
+			if (!isGoal)
+			{
+				TDV.StrikeMissionSpec.Placement line = strikeSpec.enemyAt(enemy);
+				if (who == (byte)TDV.StrikeMissionSpec.Destroyer.pilot && p.entryMode == 1)
+					return; // on its way while they were shot down
+				if (crew != null && crew.flyer != tag && line != null && line.isAircraft)
+					return; // one game flies the enemy aircraft
+				strike.enteredGameOver((TDV.StrikeMissionSpec.Destroyer)who, enemy, p.name);
+				return;
+			}
+			if (p.entryMode == 1 || !strike.inGoalArea(pilotKey(p), inside))
+				return;
+			int pilots = clientList.Values.Count(x => x.entryMode != 1);
+			if (strikeSpec.goalArea.everyone && pilots > 1 && strike.objectivesDone(DateTime.UtcNow))
+				sendMessage(p.name + (inside ? " is in the goal area. " : " left the goal area. ") + strike.pilotsInGoalArea + " of " + pilots + " pilots are there.", null);
 		}
 
 		/// <summary>cmd_strikeProgress for a spectator: milliseconds since the start, then the destroyed enemies' numbers.</summary>
@@ -1484,10 +1652,12 @@ namespace TDVServer
 			DateTime now = DateTime.UtcNow;
 			int pilots = clientList.Values.Count(p => p.entryMode != 1);
 			StrikeReferee.Outcome o = strike.check(now, pilots);
-			if (o == StrikeReferee.Outcome.none) {
+			if (o == StrikeReferee.Outcome.none)
+			{
 				if (pilots > 0)
 					saidNobodyFlying = false;
-				else if (!saidNobodyFlying) {
+				else if (!saidNobodyFlying)
+				{
 					saidNobodyFlying = true;
 					sendMessage(strike.someoneCanReturn ? "Every pilot is down. The mission goes on until someone respawns."
 						: "Nobody is flying. The mission waits a couple of minutes in case a pilot who lost their connection comes back.", null);
@@ -1511,7 +1681,8 @@ namespace TDVServer
 		{
 			if (type != GameType.teamDeath || !gameStarted || forceGameEnd)
 				return;
-			if (resultMessage != null) {
+			if (resultMessage != null)
+			{
 				// Decided. Give the last pilots shot down a moment to go down in everyone's game before it ends.
 				if ((DateTime.UtcNow - teamDeathDecidedAt).TotalSeconds >= TeamDeathEndSeconds || !clientList.Keys.Any(shotDown.Contains))
 					forceGameEnd = true;
@@ -1524,7 +1695,8 @@ namespace TDVServer
 			resultMessage = winningTeam == TeamColors.none ? "Every team is down. Nobody won this team death match."
 				: "The " + winningTeam + " team has won this team death match!";
 			lock (participants)
-				foreach (Player p in participants) {
+				foreach (Player p in participants)
+				{
 					bool won = winningTeam != TeamColors.none && p.team == winningTeam;
 					if (p.record != null)
 						Accounts.RecordMatch(p.record, won, won ? 10 : 0);
@@ -1540,7 +1712,8 @@ namespace TDVServer
 			resultMessage = prefix + scoring.result(DateTime.UtcNow);
 			List<String> top = scoring.leaders();
 			lock (participants)
-				foreach (Player p in participants) {
+				foreach (Player p in participants)
+				{
 					bool won = top.Count == 1 && top[0] == p.name;
 					if (p.record != null)
 						Accounts.RecordMatch(p.record, won, won ? 10 : 0);
@@ -1559,11 +1732,15 @@ namespace TDVServer
 			lock (participants)
 				away = participants.Where(p => !clientList.ContainsKey(p.tag)
 					&& (p.respawnGame == this || ((type == GameType.coopStrike || type == GameType.teamDeath) && CSCommon.isLiveConnection(p.client)))).ToList();
-			foreach (Player p in away) {
+			foreach (Player p in away)
+			{
 				p.respawnGame = null;
-				try {
+				try
+				{
 					CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_serverMessage, text));
-				} catch (Exception) {
+				}
+				catch (Exception)
+				{
 				}
 			}
 		}
@@ -1576,7 +1753,8 @@ namespace TDVServer
 		private void launchCarrier(String tag, TeamColors c)
 		{
 			ObjectType carrier;
-			switch (c) {
+			switch (c)
+			{
 				case TeamColors.blue:
 					carrier = ObjectType.carrierBlue;
 					break;
@@ -1626,37 +1804,6 @@ namespace TDVServer
 		private int getNumberOfTeams()
 		{
 			return teamsFlying().Count;
-		}
-
-		/// <summary>
-		/// Requests the game to stop processing incoming data.
-		/// </summary>
-		private void pauseProcessing()
-		{
-			requestPause = true;
-			while (!paused)
-				Thread.Sleep(0);
-		}
-
-		/// <summary>
-		/// Resumes processing of incoming data.
-		/// </summary>
-		private void resumeProcessing()
-		{
-			requestPause = false;
-		}
-
-		/// <summary>
-		/// Interrupts processing of incoming data.
-		/// </summary>
-		private void pause()
-		{
-			if (requestPause) {
-				paused = true;
-				while (requestPause)
-					Thread.Sleep(50);
-				paused = false;
-			}
 		}
 
 		/// <summary>
@@ -1714,10 +1861,12 @@ namespace TDVServer
 			Random r = new Random();
 			bool validID = false;
 			String theID = null;
-			while (!validID) {
+			while (!validID)
+			{
 				char[] chars = new char[r.Next(1, 10)];
 				int nextIndex = 0;
-				do {
+				do
+				{
 					//If set, we will select a number 0-9,
 					//else a letter
 					bool selectNumber =
@@ -1743,7 +1892,8 @@ namespace TDVServer
 			String botID = bots[index].id;
 			String botName = bots[index].name;
 			ObjectType objectType = bots[index].objectType;
-			if (clientList.Count == 0) {
+			if (clientList.Count == 0)
+			{
 				bots[index].creator = null;
 				return;
 			}
@@ -1769,10 +1919,13 @@ namespace TDVServer
 		{
 			output(LoggingLevels.debug, "Clearing bots.");
 			bool clear = true;
-			do {
+			do
+			{
 				clear = true;
-				for (int i = 0; i < bots.Count; i++) {
-					if (id.Equals(bots[i].creator)) {
+				for (int i = 0; i < bots.Count; i++)
+				{
+					if (id.Equals(bots[i].creator))
+					{
 						pushBot(i);
 						clear = false;
 						break;
@@ -1792,11 +1945,6 @@ namespace TDVServer
 			return getBot(id) > -1;
 		}
 
-		private bool isBotID(String id)
-		{
-			return id.StartsWith("B-");
-		}
-
 		/// <summary>
 		/// Gets the index at which the given bot id resides.
 		/// </summary>
@@ -1804,7 +1952,8 @@ namespace TDVServer
 		/// <returns>The index in the bots array, or -1 if not found</returns>
 		private int getBot(String id)
 		{
-			for (int i = 0; i < bots.Count; i++) {
+			for (int i = 0; i < bots.Count; i++)
+			{
 				if (bots[i].id.Equals(id))
 					return i;
 			}
@@ -1865,7 +2014,8 @@ namespace TDVServer
 		{
 			if (String.IsNullOrEmpty(serverMessage))
 				return;
-			lock (criticalMessageLock) {
+			lock (criticalMessageLock)
+			{
 				foreach (Player p in clientList.Values)
 					CSCommon.sendData(p.client, CSCommon.buildCMDString(CSCommon.cmd_chat, (byte)MessageType.critical, serverMessage));
 				serverMessage = "";

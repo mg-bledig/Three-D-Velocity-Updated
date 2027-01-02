@@ -12,10 +12,11 @@
 * a strike with no pilots flying goes on while one of them still can.
 * Changes (Dec 29 2026): the mission can set how long they wait.
 * Changes (Dec 30 2026): enemies the mission's allies destroy.
+* Changes (Jan 2 2027): must kill and don't kill targets.
+* Changes (Jan 2 2027): a goal area and a game over area.
 */
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using TDV;
 
@@ -34,7 +35,7 @@ namespace TDVServer
 	/// The server's side of a co-op strike (GameType coopStrike). Every pilot's game flies the same mission file;
 	/// each enemy has a number (see <see cref="StrikeMissionSpec.enemyCount"/>, in file order). When a game destroys
 	/// one it says which, the first report counts, and everyone else's copy goes too. The server keeps the clock and
-	/// decides the end: every enemy destroyed, time up, the carrier sunk (defend missions), or no pilots left.
+	/// decides the end: every enemy that has to be destroyed gone, a don't kill target destroyed, time up, the carrier sunk (defend missions), or no pilots left.
 	/// Kept free of networking so the tests can check it.
 	/// </summary>
 	public sealed class StrikeReferee
@@ -45,7 +46,13 @@ namespace TDVServer
 			won,
 			outOfTime,
 			carrierReached,
-			allDown
+			allDown,
+			/// <summary>A don't kill target was destroyed by someone it applies to.</summary>
+			dontKillDestroyed,
+			/// <summary>Somebody it applies to entered the game over area.</summary>
+			gameOverArea,
+			/// <summary>None of the trucks of an escort mission are left.</summary>
+			convoyLost
 		}
 
 		public readonly StrikeMissionSpec mission;
@@ -61,8 +68,30 @@ namespace TDVServer
 		}
 
 		public bool started { get { return startedAt != DateTime.MinValue; } }
-		public int total { get { return destroyed.Length; } }
+		/// <summary>How many enemies there are to speak of: of the fighters an enemy carrier launches, only those destroyed count.</summary>
+		public int total { get { return mission.placedEnemyCount + destroyedIndices(false).Count(i => i >= mission.placedEnemyCount); } }
 		public int destroyedCount { get { return destroyed.Count(d => d); } }
+		/// <summary>How many of the enemies destroyed had to be.</summary>
+		public int requiredDestroyed { get { return mission.requiredAmong(destroyedIndices()); } }
+		private bool allRequiredDestroyed { get { return destroyed.Length > 0 && requiredDestroyed >= mission.requiredCount && (mission.goal != StrikeMissionSpec.Goal.escort || convoyThere); } }
+
+		private bool convoyThere, convoyLost;
+
+		/// <summary>
+		/// The game that flies the allies says every truck left of an escort mission's convoy has arrived (<paramref name="there"/>), or that
+		/// none are left. The first of the two counts.
+		/// </summary>
+		public void convoy(bool there)
+		{
+			if (!started || mission.goal != StrikeMissionSpec.Goal.escort || convoyThere || convoyLost)
+				return;
+			convoyThere = there;
+			convoyLost = !there;
+		}
+
+		// Fighters that a sunk enemy carrier never launched. Games are told they're gone, but nobody destroyed them.
+		private readonly HashSet<int> neverLaunched = new HashSet<int>();
+		private string dontKillReason; // how a don't kill target was lost, or null
 
 		public void begin(DateTime now)
 		{
@@ -74,39 +103,103 @@ namespace TDVServer
 		/// A game says enemy number <paramref name="index"/> was destroyed by <paramref name="pilot"/>.
 		/// True if it counts (the first report of an enemy that exists, after the start).
 		/// </summary>
-		public bool destroy(int index, string pilot)
+		public bool destroy(int index, string pilot, DateTime? now = null)
 		{
 			if (!started || index < 0 || index >= destroyed.Length || destroyed[index])
 				return false;
 			destroyed[index] = true;
 			byPilot.TryGetValue(pilot, out int n);
 			byPilot[pilot] = n + 1;
+			neverLaunched.UnionWith(mission.neverLaunched(index, minutes(now ?? DateTime.UtcNow)));
+			noteDontKill(index, StrikeMissionSpec.Destroyer.pilot, pilot);
 			return true;
+		}
+
+		/// <summary>The mission is lost if this was a don't kill target, unless it was already won.</summary>
+		private void noteDontKill(int index, StrikeMissionSpec.Destroyer by, string who)
+		{
+			StrikeMissionSpec.Placement p = mission.enemyAt(index);
+			if (dontKillReason == null && mission.losesMission(p.mark, by) && !(allRequiredDestroyed && mission.goalArea == null))
+				dontKillReason = StrikeMissionSpec.dontKillDestroyed(p.kind, who);
+		}
+
+		private string gameOverReason;
+
+		/// <summary>
+		/// A game says somebody entered the game over area: the pilot <paramref name="pilot"/>, an ally, or enemy number
+		/// <paramref name="enemy"/> (then <paramref name="who"/> is nobody). The mission is lost if the area applies to them.
+		/// </summary>
+		public void enteredGameOver(StrikeMissionSpec.Destroyer who, int enemy, string pilot)
+		{
+			StrikeArea area = mission.gameOverArea;
+			if (!started || area == null || gameOverReason != null)
+				return;
+			if (who == StrikeMissionSpec.Destroyer.pilot && area.pilots)
+				gameOverReason = StrikeArea.entered(pilot);
+			else if (who == StrikeMissionSpec.Destroyer.ally && area.allies)
+				gameOverReason = StrikeArea.entered("an ally");
+			else if (who == StrikeMissionSpec.Destroyer.nobody && enemy >= 0 && enemy < destroyed.Length && !destroyed[enemy] && area.isFor(mission.enemyAt(enemy).kind))
+				gameOverReason = StrikeArea.entered(StrikeArea.anEnemy(mission.enemyAt(enemy).kind));
+		}
+
+		// The pilots in the goal area now, by pilotKey. Under a lock on downed.
+		private readonly HashSet<string> inGoal = new HashSet<string>(StringComparer.Ordinal);
+
+		/// <summary>A pilot entered or left the goal area. True if that's news.</summary>
+		public bool inGoalArea(string tag, bool inside)
+		{
+			if (!started || mission.goalArea == null)
+				return false;
+			lock (downed)
+				return inside ? inGoal.Add(tag) : inGoal.Remove(tag);
+		}
+
+		public int pilotsInGoalArea { get { lock (downed) return inGoal.Count; } }
+
+		private bool goalReached(int pilots)
+		{
+			if (mission.goalArea == null)
+				return true;
+			int there = pilotsInGoalArea;
+			return there > 0 && (!mission.goalArea.everyone || there >= pilots);
+		}
+
+		/// <summary>True once everything but reaching the goal area is done.</summary>
+		public bool objectivesDone(DateTime now)
+		{
+			return started && (allRequiredDestroyed || heldOut(now));
+		}
+
+		private bool heldOut(DateTime now)
+		{
+			return mission.goal == StrikeMissionSpec.Goal.defend && mission.timeLimit > 0f && minutes(now) >= mission.timeLimit;
 		}
 
 		/// <summary>
 		/// An enemy was destroyed by the mission's allies, or by nobody (it crashed, or its own side hit it). It counts for
 		/// the mission, but no pilot gets credit for it.
 		/// </summary>
-		public bool destroyUncredited(int index, bool byAllies)
+		public bool destroyUncredited(int index, bool byAllies, DateTime? now = null)
 		{
 			if (!started || index < 0 || index >= destroyed.Length || destroyed[index])
 				return false;
 			destroyed[index] = true;
 			if (byAllies)
 				destroyedByAllies++;
+			neverLaunched.UnionWith(mission.neverLaunched(index, minutes(now ?? DateTime.UtcNow)));
+			noteDontKill(index, byAllies ? StrikeMissionSpec.Destroyer.ally : StrikeMissionSpec.Destroyer.nobody, byAllies ? "an ally" : null);
 			return true;
 		}
 
 		/// <summary>How many enemies the allies destroyed.</summary>
 		public int destroyedByAllies { get; private set; }
 
-		/// <summary>The numbers of the enemies destroyed so far.</summary>
-		public List<int> destroyedIndices()
+		/// <summary>The numbers of the enemies destroyed so far, and, unless <paramref name="all"/> is false, of the fighters that will never be launched.</summary>
+		public List<int> destroyedIndices(bool all = true)
 		{
 			List<int> list = new List<int>();
 			for (int i = 0; i < destroyed.Length; i++)
-				if (destroyed[i])
+				if (destroyed[i] || (all && neverLaunched.Contains(i)))
 					list.Add(i);
 			return list;
 		}
@@ -185,7 +278,8 @@ namespace TDVServer
 		{
 			if (mission.respawns == StrikeMissionSpec.UnlimitedRespawns)
 				return StrikeMissionSpec.UnlimitedRespawns;
-			lock (downed) {
+			lock (downed)
+			{
 				respawnsUsed.TryGetValue(tag, out int used);
 				return Math.Max(0, mission.respawns - used);
 			}
@@ -198,7 +292,10 @@ namespace TDVServer
 		public void pilotDown(string tag, DateTime now, bool knowsRespawn)
 		{
 			lock (downed)
+			{
+				inGoal.Remove(tag);
 				downed[tag] = new Down { since = now, canReturn = knowsRespawn && respawnsLeft(tag) != 0 };
+			}
 		}
 
 		/// <summary>Seconds until this shot-down pilot may come back (0 for now), or -1 if they can't.</summary>
@@ -220,7 +317,8 @@ namespace TDVServer
 		/// </summary>
 		public int secondsToRejoin(string tag, DateTime now)
 		{
-			lock (downed) {
+			lock (downed)
+			{
 				if (!downed.TryGetValue(tag, out Down d))
 					return 0;
 				return respawnsLeft(tag) == 0 ? -1 : secondsLeft(d, now);
@@ -230,7 +328,8 @@ namespace TDVServer
 		/// <summary>A pilot joins the strike while it's under way. Uses up a respawn if they had been shot down in it.</summary>
 		public void rejoin(string tag)
 		{
-			lock (downed) {
+			lock (downed)
+			{
 				dropped.Remove(tag);
 				if (downed.Remove(tag))
 					useRespawn(tag);
@@ -246,7 +345,8 @@ namespace TDVServer
 		/// <summary>A shot-down pilot comes back, using up one respawn. False if they may not, or not yet.</summary>
 		public bool respawn(string tag, DateTime now)
 		{
-			lock (downed) {
+			lock (downed)
+			{
 				if (secondsToRespawn(tag, now) != 0)
 					return false;
 				downed.Remove(tag);
@@ -259,8 +359,11 @@ namespace TDVServer
 		public void leave(string tag)
 		{
 			lock (downed)
+			{
+				inGoal.Remove(tag);
 				if (downed.TryGetValue(tag, out Down d))
 					d.here = false;
+			}
 		}
 
 		/// <summary>
@@ -279,7 +382,8 @@ namespace TDVServer
 		/// </summary>
 		public void lostConnection(string tag, DateTime now)
 		{
-			lock (downed) {
+			lock (downed)
+			{
 				int wait = secondsToRejoin(tag, now);
 				if (wait >= 0)
 					dropped[tag] = now.AddSeconds(wait + HoldSeconds);
@@ -306,7 +410,16 @@ namespace TDVServer
 		{
 			int whole = (int)minutes(now);
 			return (whole == 0 ? "just started" : whole + (whole == 1 ? " minute in" : " minutes in"))
-				+ ", " + destroyedCount + " of " + total + (total == 1 ? " enemy" : " enemies") + " destroyed";
+				+ ", " + destroyedCount + " of " + total + (total == 1 ? " enemy" : " enemies") + " destroyed" + mustKillProgress() + (mission.goalArea != null && objectivesDone(now) ? ", on the way to the goal area" : "");
+		}
+
+		/// <summary>", including 1 of 2 must kill targets", or nothing in a mission without any.</summary>
+		private string mustKillProgress()
+		{
+			if (!mission.hasMustKill)
+				return "";
+			int n = mission.requiredCount;
+			return ", including " + requiredDestroyed + " of " + n + " must kill " + (n == 1 ? "target" : "targets");
 		}
 
 		/// <summary>How the mission stands; <paramref name="pilots"/> is how many are still flying it.</summary>
@@ -314,12 +427,20 @@ namespace TDVServer
 		{
 			if (!started)
 				return Outcome.none;
-			if (total > 0 && destroyedCount >= total)
+			if (dontKillReason != null)
+				return Outcome.dontKillDestroyed;
+			if (gameOverReason != null)
+				return Outcome.gameOverArea;
+			if (convoyLost)
+				return Outcome.convoyLost;
+			if (allRequiredDestroyed && goalReached(pilots))
 				return Outcome.won;
 			if (carrierReached)
 				return Outcome.carrierReached;
-			if (mission.timeLimit > 0f && minutes(now) >= mission.timeLimit)
-				return mission.goal == StrikeMissionSpec.Goal.defend ? Outcome.won : Outcome.outOfTime;
+			if (heldOut(now) && goalReached(pilots))
+				return Outcome.won;
+			if (mission.goal != StrikeMissionSpec.Goal.defend && mission.timeLimit > 0f && minutes(now) >= mission.timeLimit)
+				return Outcome.outOfTime;
 			if (pilots <= 0 && !someoneCanReturn && !holding(now))
 				return Outcome.allDown;
 			return Outcome.none;
@@ -329,7 +450,8 @@ namespace TDVServer
 		public string result(Outcome o, DateTime now)
 		{
 			string s;
-			switch (o) {
+			switch (o)
+			{
 				case Outcome.won:
 					s = "Mission complete! " + sentence(mission.success);
 					break;
@@ -339,12 +461,21 @@ namespace TDVServer
 				case Outcome.carrierReached:
 					s = "Mission failed: the carrier was sunk. " + sentence(mission.failure);
 					break;
+				case Outcome.dontKillDestroyed:
+					s = "Mission failed: " + dontKillReason + ". " + sentence(mission.failure);
+					break;
+				case Outcome.convoyLost:
+					s = "Mission failed: the convoy was destroyed. " + sentence(mission.failure);
+					break;
+				case Outcome.gameOverArea:
+					s = "Mission failed: " + gameOverReason + ". " + sentence(mission.failure);
+					break;
 				default:
 					s = "Mission failed: no pilots are left. " + sentence(mission.failure);
 					break;
 			}
-			s += "Your flight destroyed " + destroyedCount + " of " + total + (total == 1 ? " enemy" : " enemies")
-				+ " in " + spokenMinutes(minutes(now)) + ".";
+			s += "Your flight destroyed " + destroyedCount + " of " + total + (total == 1 ? " enemy" : " enemies") + mustKillProgress()
+				+ (mission.hasMustKill ? ", in " : " in ") + spokenMinutes(minutes(now)) + ".";
 			List<string> credits = byPilot.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
 				.Select(p => p.Key + " " + p.Value).ToList();
 			if (destroyedByAllies > 0)
@@ -372,7 +503,8 @@ namespace TDVServer
 		{
 			int whole = (int)Math.Floor(m);
 			int seconds = (int)Math.Round((m - whole) * 60);
-			if (seconds == 60) {
+			if (seconds == 60)
+			{
 				whole++;
 				seconds = 0;
 			}

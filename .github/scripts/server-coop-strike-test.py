@@ -18,12 +18,17 @@ fails once nobody can. A game that doesn't know respawns is sent the mission wit
 own wait: games that know only respawns are sent it without that, but the server still uses it. The host can choose the
 enemy skill for one game; games that don't know it are sent the mission without it.
 Realistic choppers are classic for games that don't know them.
+Missions with bombers, trucks or an enemy carrier are only for games that know them. The game that flies the allies says how an escort
+mission's convoy did, and a pilot's hit on an enemy carrier is passed on to the others.
+A mission's goal area is won by the pilots who have to be there, and its game over area loses it.
 In a mission with allies, one pilot's game flies the allies and the enemy aircraft: the server believes only that one about
 them, passes the squad leader's orders and news on, credits the kills, refuses games that don't know allies, and picks who
 takes over when the host leaves or stops answering.
 Pilots can join a strike under way if their game knows how: they are told the clock, what's destroyed and which allies are
 lost, and started at once. The host can close a strike to new pilots; those who were in it at the start can still come back. With nobody
 flying, it waits a while for a pilot whose connection dropped. One who lost their connection comes back the same way; one who was shot down needs a respawn.
+Missions with must kill and don't kill targets are only for games that know them: once the must kill ones are gone it's won, and a
+don't kill one destroyed by someone it applies to loses it.
 
 Usage: server-coop-strike-test.py <path-to-TDVServer>
 """
@@ -59,7 +64,7 @@ COOP_FLAG = 1 << 21
 CMD_START_GAME, CMD_FORCE_DISCONNECT, CMD_STRIKE_WATCH, CMD_STRIKE_PROGRESS = 2, 11, 70, 71
 WATCH_FLAG = 1 << 25
 CMD_DISTRIBUTE_TAG, CMD_STRIKE_RESPAWN = 1, 73
-CMD_STRIKE_SQUAD, CMD_STRIKE_STANDING = 77, 78
+CMD_STRIKE_SQUAD, CMD_STRIKE_STANDING, CMD_STRIKE_AREA = 77, 78, 79
 SQUAD_KILL, SQUAD_NEWS, SQUAD_ORDER, SQUAD_STATE, SQUAD_SECOND, SQUAD_FLYER, SQUAD_LEADER, SQUAD_PING = range(1, 9)
 RESPAWN_FLAG = 1 << 30
 HOLD = 5  # seconds, instead of 2 minutes; see StrikeReferee.HoldSeconds
@@ -113,6 +118,29 @@ ACES = COMEBACK.replace("Comeback", "Aces").replace("respawns: 1\n", "group 1: d
 HARD_WORK = COMEBACK.replace("Comeback", "Hard Work").replace("respawns: 1\n", "enemy skill: easy\n")
 
 HUNDRED = "name: Hundred\ngoal: destroy\ntime limit: 0\n" + "sam: course 0, 40 miles, count 10, spread 1\n" * 10
+
+MARKED = """name: Marked
+goal: destroy
+time limit: 0
+sam: course 0, 40 miles
+radar: course 10, 40 miles, must kill
+tower: course 20, 40 miles, count 2, don't kill
+"""
+
+AREAS = """name: Areas
+goal: destroy
+goal area: sector c4, everyone
+game over area: sector a9, pilots
+sam: course 0, 40 miles
+"""
+
+CONVOY = """name: Convoy
+goal: escort
+time limit: 0
+enemy carrier: course 90, 60 miles, launches 2, every 1, planes 4, must kill
+fighter: course 0, 50 miles
+ally truck: course 0, 20 miles, count 2, spread 0.5, to sector a5
+"""
 
 QUICK_RETURN = COMEBACK.replace("Comeback", "Quick Return").replace("respawns: 1\n", "respawns: 1\nrespawn time: 12 seconds\n")
 
@@ -311,6 +339,9 @@ def respawns(bob, carol):
     ranks_and_groups(bob, carol)
     big_missions(bob, carol)
     allied_squad(bob, carol)
+    marked_targets(bob, carol)
+    mission_areas(bob, carol)
+    new_units(bob, carol)
     return partway(bob, carol)
 
 
@@ -620,6 +651,215 @@ def big_missions(bob, carol):
             assert not b.commands(CMD_GAME_ENDED), "it ended with one enemy left"
     assert wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED) and c.commands(CMD_GAME_ENDED), 5), "the strike didn't end"
     time.sleep(1.0)
+
+
+def marked_targets(bob, carol):
+    print("Must kill and don't kill: only games that know them can host or join such a mission")
+    knows = mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 1, 1]))
+
+    def host(mission):
+        bob.drain()
+        bob.send(mp.command(CMD_CREATE_GAME, bytes([1]) + struct.pack("<i", COOP_STRIKE) + bytes([1]) + s("Marked") + s(mission)))
+        w = Watcher(bob)
+        w.pump(1.0)
+        return w
+
+    def start(mission):
+        host(mission)
+        join(carol)
+        c = Watcher(carol)
+        assert wait_for([c], lambda: c.commands(CMD_STRIKE_MISSION), 3), "Carol wasn't sent the mission"
+        assert race.ask(bob, CMD_REQUEST_START)[0] == 1
+        return Watcher(bob), Watcher(carol)
+
+    def ended(watchers, words):
+        assert wait_for(watchers, lambda: all(w.commands(CMD_GAME_ENDED) and any(words in m for m in w.messages()) for w in watchers), 5), \
+            [w.messages() for w in watchers]
+        time.sleep(1.0)
+
+    b = host(MARKED)
+    assert any("must kill or don't kill" in m for m in b.messages()) and not b.commands(CMD_STRIKE_MISSION), b.messages()
+    bob.send(knows)
+    time.sleep(0.3)
+    b = host(MARKED)
+    text, _ = mp.read_dotnet_string(b.commands(CMD_STRIKE_MISSION)[0], 2)
+    assert "must kill" in text and "don't kill" in text, text
+    join(carol)
+    c = Watcher(carol)
+    c.pump(1.0)
+    assert any("must kill or don't kill" in m for m in c.messages()) and not c.commands(CMD_STRIKE_MISSION), c.messages()
+    bob.send(mp.command(CMD_DISCONNECT_ME))
+    time.sleep(1.0)
+    carol.send(knows)
+
+    def destroy(player, index, nobody=0):  # these missions say who did it
+        player.send(mp.command(CMD_STRIKE_DESTROYED, struct.pack("<hB", index, nobody)))
+
+    print("The don't kill tower crashes down by itself, which doesn't count; then the must kill radar wins it")
+    b, c = start(MARKED)
+    destroy(bob, 2, nobody=1)
+    assert wait_for([c], lambda: destroyed(c) == [(2, "")], 3), destroyed(c)
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    destroy(carol, 1)
+    ended([b, c], "Mission complete")
+    assert any("2 of 4 enemies, including 1 of 1 must kill target" in m for m in b.messages()), b.messages()
+
+    print("Carol destroys the don't kill tower: the mission is lost, and both hear why")
+    b, c = start(MARKED)
+    destroy(carol, 2)
+    ended([b, c], "Mission failed: Carol destroyed a guard tower marked don't kill.")
+
+    print("With allies: one destroying it is all right when it only applies to pilots, and a pilot destroying it isn't")
+    with_allies = MARKED.replace("goal: destroy\n", "goal: destroy\ndon't kill applies to: pilots\n") + "ally tank: course 0, 3 miles\n"
+    b, c = start(with_allies)
+    kill(carol, 2, "+101")
+    assert wait_for([b], lambda: squad_kills(b) == [(2, "+101", "+101")], 3), squad_kills(b)
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    kill(bob, 3, bob.tag)
+    ended([b, c], "Mission failed: Bob destroyed a guard tower marked don't kill.")
+    carol.send(mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 0, 0])))  # an older game again, for the next part
+    time.sleep(0.3)
+
+
+def mission_areas(bob, carol):
+    print("Goal area and game over area: only games that know them can host or join such a mission")
+    knows = mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]))
+
+    def host():
+        bob.drain()
+        bob.send(mp.command(CMD_CREATE_GAME, bytes([1]) + struct.pack("<i", COOP_STRIKE) + bytes([1]) + s("Areas") + s(AREAS)))
+        w = Watcher(bob)
+        w.pump(1.0)
+        return w
+
+    def start():
+        host()
+        join(carol)
+        c = Watcher(carol)
+        assert wait_for([c], lambda: c.commands(CMD_STRIKE_MISSION), 3), "Carol wasn't sent the mission"
+        assert race.ask(bob, CMD_REQUEST_START)[0] == 1
+        return Watcher(bob), Watcher(carol)
+
+    def goal(player, inside):
+        player.send(mp.command(CMD_STRIKE_AREA, bytes([0, inside])))
+
+    def ended(watchers, words):
+        assert wait_for(watchers, lambda: all(w.commands(CMD_GAME_ENDED) and any(words in m for m in w.messages()) for w in watchers), 5), \
+            [w.messages() for w in watchers]
+        time.sleep(1.0)
+
+    b = host()
+    assert any("goal area or a game over area" in m for m in b.messages()) and not b.commands(CMD_STRIKE_MISSION), b.messages()
+    bob.send(knows)
+    time.sleep(0.3)
+    b = host()
+    text, _ = mp.read_dotnet_string(b.commands(CMD_STRIKE_MISSION)[0], 2)
+    assert "goal area: sector c4, everyone" in text and "game over area: sector a9, pilots" in text, text
+    join(carol)
+    c = Watcher(carol)
+    c.pump(1.0)
+    assert any("goal area or a game over area" in m for m in c.messages()) and not c.commands(CMD_STRIKE_MISSION), c.messages()
+    bob.send(mp.command(CMD_DISCONNECT_ME))
+    time.sleep(1.0)
+    carol.send(knows)
+
+    print("The target is destroyed, then both have to be in the goal area at once")
+    b, c = start()
+    report(bob, 0)
+    goal(bob, 1)
+    assert wait_for([b, c], lambda: any("Bob is in the goal area. 1 of 2 pilots are there." in m for m in c.messages()), 3), c.messages()
+    goal(bob, 0)
+    goal(carol, 1)
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    goal(bob, 1)
+    ended([b, c], "Mission complete")
+
+    print("Carol waits there and is shot down: Bob alone is everyone still flying")
+    b, c = start()
+    report(bob, 0)
+    goal(carol, 1)
+    carol.send(mp.command(CMD_STRIKE_WATCH))
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    goal(bob, 1)
+    ended([b, c], "Mission complete")
+
+    print("An enemy or an ally in the game over area doesn't matter in this mission, a pilot does")
+    b, c = start()
+    bob.send(mp.command(CMD_STRIKE_AREA, struct.pack("<BBh", 1, 2, 0)))
+    bob.send(mp.command(CMD_STRIKE_AREA, struct.pack("<BBh", 1, 1, -1)))
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    carol.send(mp.command(CMD_STRIKE_AREA, struct.pack("<BBh", 1, 0, -1)))
+    ended([b, c], "Mission failed: Carol entered the game over area.")
+    carol.send(mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0])))  # an older game again, for the next part
+    time.sleep(0.3)
+
+
+def new_units(bob, carol):
+    print("Bombers, trucks and enemy carriers: only games that know them can host or join such a mission")
+    knows = mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]))
+
+    def host():
+        bob.drain()
+        bob.send(mp.command(CMD_CREATE_GAME, bytes([1]) + struct.pack("<i", COOP_STRIKE) + bytes([1]) + s("Convoy") + s(CONVOY)))
+        w = Watcher(bob)
+        w.pump(1.0)
+        return w
+
+    def start():
+        host()
+        join(carol)
+        c = Watcher(carol)
+        assert wait_for([c], lambda: c.commands(CMD_STRIKE_MISSION), 3), "Carol wasn't sent the mission"
+        assert race.ask(bob, CMD_REQUEST_START)[0] == 1
+        return Watcher(bob), Watcher(carol)
+
+    def convoy(player, there):
+        player.send(mp.command(CMD_STRIKE_AREA, bytes([2, there])))
+
+    def ended(watchers, words):
+        assert wait_for(watchers, lambda: all(w.commands(CMD_GAME_ENDED) and any(words in m for m in w.messages()) for w in watchers), 5), \
+            [w.messages() for w in watchers]
+        time.sleep(1.0)
+
+    for player in (bob, carol):
+        player.send(mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1])))
+    time.sleep(0.3)
+    b = host()
+    assert any("bombers, trucks or an enemy carrier" in m for m in b.messages()) and not b.commands(CMD_STRIKE_MISSION), b.messages()
+    bob.send(knows)
+    time.sleep(0.3)
+    b = host()
+    text, _ = mp.read_dotnet_string(b.commands(CMD_STRIKE_MISSION)[0], 2)
+    assert "goal: escort" in text and "ally truck:" in text and "enemy carrier:" in text, text
+    join(carol)
+    c = Watcher(carol)
+    c.pump(1.0)
+    assert any("bombers, trucks or an enemy carrier" in m for m in c.messages()) and not c.commands(CMD_STRIKE_MISSION), c.messages()
+    bob.send(mp.command(CMD_DISCONNECT_ME))
+    time.sleep(1.0)
+    carol.send(knows)
+
+    print("A hit on the enemy carrier is passed on; only Bob's game says how the convoy did, and it and the carrier win it")
+    b, c = start()
+    carol.send(mp.command(CMD_STRIKE_AREA, struct.pack("<Bhh", 3, 0, 250)))
+    carol.send(mp.command(CMD_STRIKE_AREA, struct.pack("<Bhh", 3, 1, 250)))  # a fighter isn't a carrier
+    carol.send(mp.command(CMD_STRIKE_AREA, struct.pack("<Bhh", 3, 0, -5)))
+    convoy(carol, 0)  # her game doesn't fly the allies
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    assert [f[2:] for f in b.commands(CMD_STRIKE_AREA)] == [struct.pack("<Bhh", 3, 0, 250)], b.commands(CMD_STRIKE_AREA)
+    assert not c.commands(CMD_STRIKE_AREA), "Carol's game heard its own hit"
+    convoy(bob, 1)
+    assert not wait_for([b, c], lambda: b.commands(CMD_GAME_ENDED), 1), "it ended"
+    send_squad(carol, SQUAD_KILL, struct.pack("<h", 0) + s(""))
+    send_squad(carol, SQUAD_KILL, struct.pack("<h", 0) + s(carol.tag))
+    ended([b, c], "Mission complete")
+
+    print("Every truck is lost")
+    b, c = start()
+    convoy(bob, 0)
+    ended([b, c], "Mission failed: the convoy was destroyed.")
+    carol.send(mp.command(CMD_STRIKE_RESPAWN, bytes([1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0])))  # an older game again, for the next part
+    time.sleep(0.3)
 
 
 def squad(watcher, what):

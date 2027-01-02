@@ -27,8 +27,11 @@ namespace TDV
 			{ "alc1", "Allied Chopper 1" }, { "alc2", "Allied Chopper 2" }, { "alc3", "Allied Chopper 3" }, { "alc4", "Allied Chopper 4" },
 			{ "alc5", "Allied Chopper 5" }, { "alc6", "Allied Chopper 6" }, { "alc7", "Allied Chopper 7" }, { "alc8", "Allied Chopper 8" },
 			{ "alsb", "Allied SAM Battery" }, { "algt", "Allied Guard Tower" }, { "alt", "Allied Tank" }, { "albs", "Allied Battleship" },
+			{ "altr", "Allied Truck" }, { "bo", "Heavy Bomber" }, { "tr", "Supply Truck" }, { "ec", "Enemy Carrier" },
 			{ "jet-f16", "F-16," }, { "jet-f15", "F-15," }, { "jet-su27", "Su-27," }, { "jet-a10", "A-10," }, { "jet-f22", "F-22," },
 			{ "jet-gripen", "Gripen," }, { "jet-x29", "X-29," },
+			// A strike mission's marked targets. Not recorded either.
+			{ "mustkill", "must kill," }, { "dontkill", "don't kill," },
 			// Readouts
 			{ "at", "at" }, { "and", "and" }, { "mc", "miles closure" }, { "nov", "nose on" }, { "tov", "tail on" }, { "wov", "wing on" },
 			{ "above", "above" }, { "below", "below" }, { "abt", "above target" }, { "bt", "below target" }, { "feet", "feet" },
@@ -94,7 +97,8 @@ namespace TDV
 		{
 			StringBuilder text = new StringBuilder();
 			bool afterLetter = false;
-			foreach (String piece in line.Split('&')) {
+			foreach (String piece in line.Split('&'))
+			{
 				if (piece.Length == 0)
 					continue;
 				bool letter = false;
@@ -129,7 +133,8 @@ namespace TDV
 			int n;
 			if (name.EndsWith("o") && int.TryParse(name.Substring(0, name.Length - 1), out n))
 				return n + " o'clock";
-			if (name.Length == 3 && name.StartsWith("s_")) {
+			if (name.Length == 3 && name.StartsWith("s_"))
+			{
 				letter = true;
 				return name.Substring(2).ToUpperInvariant();
 			}

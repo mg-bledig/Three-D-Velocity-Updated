@@ -10,6 +10,7 @@
 * Changes (Dec 30 2026, forum request): allies can start on the runway or the carrier (AircraftAllyLanding.cs); allied choppers;
 * allied ground units and ships, which fight on their own (AllyGround.cs).
 * Changes (Dec 30 2026, co-op allies): in co-op strikes with allies, enemies go for every pilot.
+* Changes (Jan 2 2027, player request): allied supply trucks.
 */
 using System;
 using System.Collections.Generic;
@@ -72,26 +73,34 @@ namespace TDV
 		{
 			MissionObjectBase m;
 			creatingAlly = true;
-			try {
-				switch (p.kind) {
+			try
+			{
+				switch (p.kind)
+				{
 					case StrikeMissionSpec.Kind.allysam: m = new SAM(x, y); break;
 					case StrikeMissionSpec.Kind.allytower: m = new GuardTower(x, y); break;
+					case StrikeMissionSpec.Kind.allytruck: m = new Truck(x, y, null); break;
 					case StrikeMissionSpec.Kind.allytank: m = new Tank(x, y, new Instructions()); break;
 					default: m = new BattleShip(x, y, new Instructions()); break;
 				}
-			} finally {
+			}
+			finally
+			{
 				creatingAlly = false;
 			}
 			int number = groundNumbers[p.kind] = (groundNumbers.TryGetValue(p.kind, out int n) ? n : 0) + 1;
 			bool guards = p.guards && carrier != null;
 			m.groundNumber = SquadLink.FirstGroundUnit + nextGroundUnit++;
 			m.startAsAlliedGround(number, GroundOrders.orderFor(p), p.patrol, guards ? carrier.x : x, guards ? carrier.y : y);
+			if (m is Truck t)
+				sendTruck(t, p);
 			return m;
 		}
 
 		private static void addAlliedGround(MissionObjectBase m, StrikeMissionSpec.Kind kind)
 		{
-			lock (sync) {
+			lock (sync)
+			{
 				groundAllies[m] = kind;
 				allyNames[m.groundNumber] = Common.spokenNameOf(m);
 			}
@@ -105,11 +114,13 @@ namespace TDV
 				return null;
 			MissionObjectBase best = null;
 			float reach = enemy.groundReach;
-			foreach (MissionObjectBase m in livingGroundAllies()) {
+			foreach (MissionObjectBase m in livingGroundAllies())
+			{
 				if (m.damage <= 0 || m.isRequestedTerminated)
 					continue;
 				float d = Degrees.getDistanceBetween(enemy.x, enemy.y, m.x, m.y);
-				if (d <= reach && d < away) {
+				if (d <= reach && d < away)
+				{
 					away = d;
 					best = m;
 				}
@@ -140,7 +151,8 @@ namespace TDV
 
 		private static void resetAllies()
 		{
-			lock (sync) {
+			lock (sync)
+			{
 				allies = new List<Aircraft>();
 				groundAllies = newGroundAllies();
 			}
@@ -154,15 +166,19 @@ namespace TDV
 		{
 			Aircraft a;
 			creatingAlly = true;
-			try {
+			try
+			{
 				a = p.kind == StrikeMissionSpec.Kind.allychopper ? new Chopper(x, y, "alc" + ++nextAllyChopper)
 					: new Aircraft(0, 1500, "al" + ++nextAllyFighter, true, new Track(Options.currentTrack));
-			} finally {
+			}
+			finally
+			{
 				creatingAlly = false;
 			}
 			nextAlly++;
 			a.flyJet(p.jet);
-			if (p.landed != StrikeMissionSpec.AllyStart.air) {
+			if (p.landed != StrikeMissionSpec.AllyStart.air)
+			{
 				a.startLanded(nextAlly, p.landed == StrikeMissionSpec.AllyStart.carrier);
 				return a;
 			}
@@ -175,7 +191,8 @@ namespace TDV
 
 		private static void addAlly(Aircraft a)
 		{
-			lock (sync) {
+			lock (sync)
+			{
 				allies.Add(a);
 				allies.Sort((p, q) => p.squadNumber.CompareTo(q.squadNumber));
 				allyNames[a.squadNumber] = Common.spokenNameOf(a);
@@ -200,6 +217,9 @@ namespace TDV
 		/// </summary>
 		public static bool shotsPassBy(Projector launcher, Projector p)
 		{
+			// An enemy carrier's ships fire at pilots among the fighters it has just launched.
+			if (current != null && Options.isStrikeMission && current.hasEnemyCarrier && launcher is BattleShip ship && !ship.isAllied && !isOurs(p) && isMissionEnemy(p))
+				return true;
 			if (current == null || !Options.isStrikeMission || (isOnline && !isShared))
 				return false;
 			if (current.alliedGroundCount > 0 && launcher is MissionObjectBase && !(launcher is Aircraft) && !isOurs(launcher) && !isOurs(p))
@@ -218,14 +238,16 @@ namespace TDV
 			// In a co-op strike with allies its enemy aircraft are flown by one game, and go for every pilot.
 			bool everyPilot = isShared && enemy is Aircraft;
 			List<Aircraft> side;
-			lock (sync) {
+			lock (sync)
+			{
 				if (!everyPilot && allies.Count == 0 && (groundAllies.Count == 0 || enemy is Aircraft))
 					return player;
 				side = new List<Aircraft>(allies);
 			}
 			if (everyPilot)
 				side.AddRange(otherPilots());
-			if (enemy.weapon != null && enemy.weapon.isValidLock()) {
+			if (enemy.weapon != null && enemy.weapon.isValidLock())
+			{
 				Projector held = enemy.weapon.getLockedTarget();
 				if (held != null && isOurs(held) && !held.isLanded())
 					return held;
@@ -237,15 +259,18 @@ namespace TDV
 			Projector best = groundTargetOf(enemy, out float nearest);
 			if (best != null && enemy is Tank)
 				return best;
-			if (player != null && !player.isLanded() && player.damage > 0) {
+			if (player != null && !player.isLanded() && player.damage > 0)
+			{
 				best = player;
 				nearest = Degrees.getDistanceBetween(enemy.x, enemy.y, player.x, player.y);
 			}
-			foreach (Aircraft a in side) {
+			foreach (Aircraft a in side)
+			{
 				if (a.damage <= 0 || a.isRequestedTerminated || a.isLanded())
 					continue;
 				float d = Degrees.getDistanceBetween(enemy.x, enemy.y, a.x, a.y);
-				if (d < nearest) {
+				if (d < nearest)
+				{
 					nearest = d;
 					best = a;
 				}
@@ -255,16 +280,18 @@ namespace TDV
 			return best ?? player;
 		}
 
-		/// <summary>The mission's enemies now, as an ally sees them.</summary>
+		/// <summary>The mission's enemies now, as an ally sees them. Allies leave don't kill targets alone, so those aren't among them.</summary>
 		public static List<SquadOrders.Contact> enemyContacts(Projector ally)
 		{
 			List<SquadOrders.Contact> list = new List<SquadOrders.Contact>();
 			lock (sync)
-				foreach (KeyValuePair<String, Live> e in enemies) {
+				foreach (KeyValuePair<String, Live> e in enemies)
+				{
 					Projector o = e.Value.obj;
-					if (o.damage <= 0 || o.isRequestedTerminated || o.isTerminated)
+					if (o.damage <= 0 || o.isRequestedTerminated || o.isTerminated || e.Value.mark == StrikeMissionSpec.Mark.dontKill)
 						continue;
-					list.Add(new SquadOrders.Contact {
+					list.Add(new SquadOrders.Contact
+					{
 						id = e.Key,
 						sort = SquadOrders.sortOf(e.Value.kind),
 						x = o.x,
@@ -275,13 +302,13 @@ namespace TDV
 			return list;
 		}
 
-		/// <summary>The enemies in the mission now, nearest to this point first.</summary>
+		/// <summary>The enemies allies can be sent after now, nearest to this point first.</summary>
 		public static List<Projector> enemiesNearestFirst(float x, float y)
 		{
 			List<Projector> list = new List<Projector>();
 			lock (sync)
 				foreach (Live l in enemies.Values)
-					if (l.obj.damage > 0 && !l.obj.isRequestedTerminated)
+					if (l.obj.damage > 0 && !l.obj.isRequestedTerminated && l.mark != StrikeMissionSpec.Mark.dontKill)
 						list.Add(l.obj);
 			// Measured once each, because the enemies move while the list is sorted.
 			Dictionary<Projector, float> away = new Dictionary<Projector, float>(ReferenceEqualityComparer.Instance);
@@ -304,7 +331,7 @@ namespace TDV
 			int n = 0;
 			lock (sync)
 				foreach (Live l in enemies.Values)
-					if (SquadOrders.sortOf(l.kind) == SquadOrders.Sort.ground)
+					if (SquadOrders.sortOf(l.kind) == SquadOrders.Sort.ground && l.mark != StrikeMissionSpec.Mark.dontKill)
 						n++;
 			return n;
 		}
@@ -312,12 +339,13 @@ namespace TDV
 		/// <summary>An allied fighter left the game: says so, and whoever was forming up on it patrols where it went down.</summary>
 		private static bool allyKilled(Projector v)
 		{
-			if (v is MissionObjectBase g && g.isAlliedGround) {
+			if (v is MissionObjectBase g && g.isAlliedGround)
+			{
 				lock (sync)
 					if (!groundAllies.Remove(g))
 						return true;
 				if (v.damage <= 0 && tellLost(v, SquadLink.News.lost))
-					sayLost(Common.spokenNameOf(v), true, SquadLink.News.lost, byPlayer(v), byOther(v));
+					sayLost(Common.spokenNameOf(v), true, SquadLink.News.lost, byPlayer(v), byOther(v), v is Truck);
 				return true;
 			}
 			Aircraft a = v as Aircraft;
@@ -359,15 +387,18 @@ namespace TDV
 			if (current == null || !current.hasAllies || (isOnline && !isShared))
 				return "";
 			String s = "";
-			if (current.alliedGroundCount > 0) {
+			s = convoyText();
+			if (current.alliedGroundCount > current.convoyCount)
+			{
 				SortedDictionary<StrikeMissionSpec.Kind, int> left = new SortedDictionary<StrikeMissionSpec.Kind, int>();
 				lock (sync)
 					foreach (StrikeMissionSpec.Kind k in groundAllies.Values)
-						left[k] = (left.TryGetValue(k, out int n) ? n : 0) + 1;
-				s = " " + GroundOrders.statusText(left);
-				if (current.allyCount == 0)
-					return s;
+						if (k != StrikeMissionSpec.Kind.allytruck)
+							left[k] = (left.TryGetValue(k, out int n) ? n : 0) + 1;
+				s += " " + GroundOrders.statusText(left);
 			}
+			if (current.allyCount == 0)
+				return s;
 			int flying = 0, runway = 0, onCarrier = 0;
 			foreach (Aircraft a in livingAllies())
 				if (!a.isAllyOnGround)

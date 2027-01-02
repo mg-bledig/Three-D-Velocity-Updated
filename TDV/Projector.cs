@@ -12,9 +12,7 @@ using BPCSharedComponent.VectorCalculation;
 using Range = BPCSharedComponent.VectorCalculation.Range;
 using System.Numerics;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using System.Threading;
 namespace TDV
 {
@@ -64,7 +62,8 @@ namespace TDV
 		public TeamColors team
 		{
 			get { return m_team; }
-			set {
+			set
+			{
 				m_team = value;
 				if (this is Aircraft) // a team is its pilots; its carrier doesn't keep it in the game
 					Interaction.incrementTeam(value);
@@ -115,9 +114,9 @@ namespace TDV
 		public float y;
 		public float z;
 		private float m_speed; //total speed output of aircraft, measured in mph.
-		//represents airspeed
+							   //represents airspeed
 		private int m_rpm; //engine rpm, can go up to
-		//Projector.maxRPM
+						   //Projector.maxRPM
 		private static int m_maxRPM = 40000;
 		private static int m_idleRPM = 20000;
 		private float m_maxSpeed;
@@ -128,6 +127,8 @@ namespace TDV
 		/// none (Dec 2026). See StrikeMission.groupMembers.
 		/// </summary>
 		public int strikeGroup;
+		/// <summary>Whether this strike mission enemy has to be destroyed or must not be; said with its name.</summary>
+		public StrikeMissionSpec.Mark strikeMark;
 		private int m_direction;
 		private int m_noseAngle;
 		////Acceleration (in miles/second)
@@ -538,9 +539,9 @@ namespace TDV
 			if (isAI && !autoPlayTarget)
 			{
 				if (!forceStareo)
-					s = (!alwaysLoud)? DSound.LoadSound(filename, notifications): DSound.LoadSoundAlwaysLoud(filename, notifications);
+					s = (!alwaysLoud) ? DSound.LoadSound(filename, notifications) : DSound.LoadSoundAlwaysLoud(filename, notifications);
 				else
-					s = (!alwaysLoud)? DSound.LoadSound(filename, notifications): DSound.LoadSoundAlwaysLoud(filename, notifications);
+					s = (!alwaysLoud) ? DSound.LoadSound(filename, notifications) : DSound.LoadSoundAlwaysLoud(filename, notifications);
 			}
 			else //Either this is not AI or this is autoPlayTarget
 				s = (!alwaysLoud) ? DSound.LoadSound(filename, notifications) : DSound.LoadSoundAlwaysLoud(filename, notifications);

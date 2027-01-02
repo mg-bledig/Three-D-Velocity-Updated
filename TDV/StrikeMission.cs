@@ -28,6 +28,9 @@
 * Changes (Dec 30 2026, player request): enemies shot down by their own side aren't counted as the player's.
 * Changes (Dec 29 2026, forum request): enemy fighters can fly any jet; allied fighters (StrikeSquad.cs).
 * Changes (Dec 30 2026, forum request): allies fly in co-op strikes too, where one game flies the aircraft (StrikeShared.cs).
+* Changes (Jan 2 2027, forum request): must kill and don't kill targets (StrikeMissionSpec.Mark).
+* Changes (Jan 2 2027, forum request): a goal area and a game over area (StrikeAreas.cs).
+* Changes (Jan 2 2027, player request): heavy bombers, supply trucks and enemy carriers (StrikeUnits.cs).
 */
 using System;
 using System.Collections.Concurrent;
@@ -71,6 +74,13 @@ namespace TDV
 			public StrikeMissionSpec.Kind kind;
 			public bool attacks;
 			public bool patrols;
+			public StrikeMissionSpec.Mark mark;
+			/// <summary>It has to be destroyed to win.</summary>
+			public bool required;
+			/// <summary>A fighter an enemy carrier launched.</summary>
+			public bool launched;
+			/// <summary>A heavy bomber: when it can fire its next cruise missile.</summary>
+			public long nextMissileMs;
 			/// <summary>The enemy's number in the mission (file order), the same in every pilot's game.</summary>
 			public int index;
 			/// <summary>Online: the pilot whose game destroyed it, if it wasn't ours.</summary>
@@ -107,6 +117,7 @@ namespace TDV
 		private static int destroyed;
 		private static int destroyedByEachOther; // enemies hit by their own side's shots, which fly at whatever is in front
 		private static StrikeRules.Outcome outcome;
+		private static String failReason; // offline: how a don't kill target was lost or who entered the game over area, for the summary
 		private static int endClaimed;
 		private static bool warnedAttacker;
 		private static bool warnedMinute;
@@ -215,16 +226,20 @@ namespace TDV
 		/// </summary>
 		public static bool setOnlineMission(String text)
 		{
-			try {
+			try
+			{
 				current = StrikeMissionSpec.parse(text);
-			} catch (FormatException e) {
+			}
+			catch (FormatException e)
+			{
 				System.Diagnostics.Trace.WriteLine("The server's strike mission can't be read: " + e.Message);
 				current = null;
 			}
 			reset();
 			resetShared();
 			resetPartway();
-			lock (sync) {
+			lock (sync)
+			{
 				goneBeforeArrival.Clear();
 				placedIndices.Clear();
 				watchDestroyed.Clear();
@@ -247,13 +262,15 @@ namespace TDV
 		/// </summary>
 		public static void startOnline(Holder h)
 		{
-			if (current == null) {
+			if (current == null)
+			{
 				SapiSpeech.speak("The server's strike mission couldn't be read, so there is nothing to attack. Press Escape to leave.", SapiSpeech.SpeakFlag.interruptable);
 				return;
 			}
 			beginOnline(h);
-			if (joinedPartway) {
-				SapiSpeech.speak(StrikeRules.partwayBriefing(current, elapsedMinutes, goneAtJoining, lostAtJoining) + briefingText() + StrikeRules.respawnBriefing(current), SapiSpeech.SpeakFlag.interruptable);
+			if (joinedPartway)
+			{
+				SapiSpeech.speak(StrikeRules.partwayBriefing(current, elapsedMinutes, goneAtJoining, lostAtJoining, requiredGoneAtJoining) + briefingText() + StrikeRules.respawnBriefing(current), SapiSpeech.SpeakFlag.interruptable);
 				return; // the clock is the server's
 			}
 			SapiSpeech.speak(briefingText() + StrikeRules.respawnBriefing(current), SapiSpeech.SpeakFlag.interruptable);
@@ -263,7 +280,8 @@ namespace TDV
 		/// <summary>Puts a co-op strike's objects in, without the briefing.</summary>
 		private static void beginOnline(Holder h)
 		{
-			lock (tickGuard) { // a tick in between would find half a mission
+			lock (tickGuard)
+			{ // a tick in between would find half a mission
 				String sunkBy = carrierSunkBy; // the carrier can have gone down before we got here
 				reset();
 				carrierSunkBy = sunkBy;
@@ -304,6 +322,7 @@ namespace TDV
 		public static void beginWatchingAfterDown()
 		{
 			downedWatching = true;
+			leftAreas();
 			Options.entryMode = 1;
 		}
 
@@ -317,8 +336,8 @@ namespace TDV
 				return;
 			if (Interaction.isGameFinished())
 				return; // the strike ended as the jet went down; the game is already on its way back to the hangar
-			// The message after a crash mutes the game, which was over by then. Now it goes on, so it has to be heard again
-			// (forum report, Dec 2026: sometimes no sounds at all while watching, or in the new jet after a respawn).
+						// The message after a crash mutes the game, which was over by then. Now it goes on, so it has to be heard again
+						// (forum report, Dec 2026: sometimes no sounds at all while watching, or in the new jet after a respawn).
 			Interaction.unmuteAllObjects();
 			// A refueler or carrier landing we had asked for is off.
 			Mission.refueler?.uncall();
@@ -347,7 +366,8 @@ namespace TDV
 			if (!downedWatching)
 				return;
 			respawnsLeft = left;
-			if (status == 1) {
+			if (status == 1)
+			{
 				respawnGranted = true; // the spectator loop makes the new jet
 				return;
 			}
@@ -378,13 +398,15 @@ namespace TDV
 			if (!respawnKnown)
 				return false; // no respawns in this mission, or an older server
 			int seconds = secondsToRespawn;
-			if (seconds <= 0 && !saidRespawnReady) {
+			if (seconds <= 0 && !saidRespawnReady)
+			{
 				saidRespawnReady = true;
 				say(StrikeRules.respawnText(0, respawnsLeft, PhoneEditing.on));
 			}
 			if (!pressed)
 				return false;
-			if (respawnsLeft == 0 || seconds > 0) {
+			if (respawnsLeft == 0 || seconds > 0)
+			{
 				say(StrikeRules.respawnText(seconds, respawnsLeft, PhoneEditing.on));
 				return false;
 			}
@@ -424,14 +446,15 @@ namespace TDV
 				Client.sendCommand(CSCommon.cmd_strikeProgress); // the clock and what's gone come back as cmd_strikeProgress
 			else
 				progressKnown = true; // an older server can't say; count from now
-			return "You're watching the strike mission " + current.name + ". " + StrikeRules.goalText(current)
+			return "You're watching the strike mission " + current.name + ". " + StrikeRules.goalText(current, true)
 				+ " L chooses whose jet you hear, Tab then O gives the mission status, and Escape takes you back to the hangar.";
 		}
 
 		/// <summary>The server says how the strike we're watching stands. Called on the network thread.</summary>
 		public static void serverProgress(int elapsedMs, List<int> destroyedSoFar)
 		{
-			lock (sync) {
+			lock (sync)
+			{
 				foreach (int i in destroyedSoFar)
 					watchDestroyed.Add(i);
 				startedAtMs = Environment.TickCount64 - Math.Max(0, elapsedMs);
@@ -452,7 +475,8 @@ namespace TDV
 			if (now - lastWatchTickMs < Common.intervalMS)
 				return;
 			lastWatchTickMs = now;
-			if (downedWatching) {
+			if (downedWatching)
+			{
 				tick(null);
 				return;
 			}
@@ -460,39 +484,56 @@ namespace TDV
 			if (!watchOnly || !progressKnown)
 				return; // the kills wait in the queue until we know what had gone before we joined
 			double minutes = elapsedMinutes;
-			while (remoteKills.TryDequeue(out KeyValuePair<int, String> k)) {
+			while (remoteKills.TryDequeue(out KeyValuePair<int, String> k))
+			{
 				StrikeMissionSpec.Placement p = StrikeRules.enemyAt(current, k.Key);
 				int left;
-				lock (sync) {
+				lock (sync)
+				{
 					if (p == null || !watchDestroyed.Add(k.Key))
 						continue;
-					left = current.enemyCount - watchDestroyed.Count;
+					left = current.requiredCount - current.requiredAmong(watchDestroyed);
 				}
 				Live copy = null;
 				lock (sync)
 					foreach (Live l in enemies.Values)
 						if (l.index == k.Key)
 							copy = l;
-				if (copy != null) {
+				if (copy != null)
+				{
 					copy.told = true;
 					destroyCopy(copy);
 				}
-				CombatRecorder.strikeKill(String.IsNullOrEmpty(k.Value) ? "Unknown pilot" : k.Value, p.kind);
-				say((String.IsNullOrEmpty(k.Value) ? "" : Common.pilotWithJet(k.Value) + ": ") + StrikeRules.destroyedText(p.kind, left));
+				CombatRecorder.strikeKill(String.IsNullOrEmpty(k.Value) ? "Nobody" : k.Value, p.kind);
+				say((String.IsNullOrEmpty(k.Value) ? "" : Common.pilotWithJet(k.Value) + ": ") + StrikeRules.destroyedText(current, p.mark, p.kind, left));
 			}
 			List<StrikeMissionSpec.Placement> arrived = new List<StrikeMissionSpec.Placement>();
-			lock (sync) {
-				foreach (StrikeMissionSpec.Placement p in current.placements)
-					if (p.isWave && !p.isFriendly && p.after <= minutes && wavesSaid.Add(p))
+			lock (sync)
+			{
+				foreach (StrikeMissionSpec.Placement p in current.lines)
+					if (p.isWave && !p.isFriendly && p.after <= minutes && !(p.launchedBy != null && watchDestroyed.Contains(firstIndexOf(p.launchedBy))) && wavesSaid.Add(p))
 						arrived.Add(p);
 			}
-			if (!wavesPrimed) {
+			if (!wavesPrimed)
+			{
 				wavesPrimed = true; // waves that came before we started watching aren't news
 				arrived.Clear();
 			}
 			foreach (StrikeMissionSpec.Placement p in arrived)
 				say(StrikeRules.waveText(p));
-			if (!warnedMinute && current.timeLimit >= 2f && current.timeLimit - minutes <= 1.0 && current.timeLimit - minutes > 0) {
+			if (current.goalArea != null && !saidObjectivesDone && current.goal != StrikeMissionSpec.Goal.escort)
+			{ // only the pilots' games know how far the convoy is
+				int toDo;
+				lock (sync)
+					toDo = current.requiredCount - current.requiredAmong(watchDestroyed);
+				if (StrikeRules.objectivesDone(current, toDo, minutes))
+				{
+					saidObjectivesDone = true;
+					say("Objectives complete. Now the pilots have to reach the goal area.");
+				}
+			}
+			if (!warnedMinute && current.timeLimit >= 2f && current.timeLimit - minutes <= 1.0 && current.timeLimit - minutes > 0)
+			{
 				warnedMinute = true;
 				say("One minute left.");
 			}
@@ -501,15 +542,19 @@ namespace TDV
 		/// <summary>Removes the enemies other pilots destroyed. On the game thread, from tick().</summary>
 		private static void applyRemoteKills()
 		{
-			while (remoteKills.TryDequeue(out KeyValuePair<int, String> k)) {
+			while (remoteKills.TryDequeue(out KeyValuePair<int, String> k))
+			{
 				Live found = null;
-				lock (sync) {
+				lock (sync)
+				{
 					foreach (Live l in enemies.Values)
-						if (l.index == k.Key) {
+						if (l.index == k.Key)
+						{
 							found = l;
 							break;
 						}
-					if (found == null) {
+					if (found == null)
+					{
 						if (!placedIndices.Contains(k.Key))
 							goneBeforeArrival.Add(k.Key); // a wave that hasn't come in here yet
 						continue;
@@ -532,17 +577,22 @@ namespace TDV
 		{
 			List<StrikeMissionSpec> list = new List<StrikeMissionSpec>();
 			Assembly a = typeof(StrikeMission).Assembly;
-			foreach (String res in a.GetManifestResourceNames()) {
+			foreach (String res in a.GetManifestResourceNames())
+			{
 				if (!res.StartsWith("missions/") || !res.EndsWith(StrikeMissionSpec.Extension))
 					continue;
-				try {
+				try
+				{
 					using (Stream s = a.GetManifestResourceStream(res))
-					using (StreamReader r = new StreamReader(s)) {
+					using (StreamReader r = new StreamReader(s))
+					{
 						StrikeMissionSpec m = StrikeMissionSpec.parse(r.ReadToEnd());
 						m.source = res.Substring("missions/".Length);
 						list.Add(m);
 					}
-				} catch (Exception e) {
+				}
+				catch (Exception e)
+				{
 					System.Diagnostics.Trace.WriteLine("Built-in mission " + res + " didn't load: " + e.Message);
 				}
 			}
@@ -564,21 +614,28 @@ namespace TDV
 		public static List<StrikeMissionSpec> userMissions(List<String> problems)
 		{
 			List<StrikeMissionSpec> list = new List<StrikeMissionSpec>();
-			try {
+			try
+			{
 				if (!Directory.Exists(userFolder))
 					return list;
 				String[] files = Directory.GetFiles(userFolder, "*" + StrikeMissionSpec.Extension);
 				Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-				foreach (String f in files) {
-					try {
+				foreach (String f in files)
+				{
+					try
+					{
 						StrikeMissionSpec m = StrikeMissionSpec.parse(File.ReadAllText(f));
 						m.source = f;
 						list.Add(m);
-					} catch (Exception e) {
+					}
+					catch (Exception e)
+					{
 						problems?.Add(Path.GetFileName(f) + ": " + e.Message);
 					}
 				}
-			} catch (Exception e) {
+			}
+			catch (Exception e)
+			{
 				problems?.Add(e.Message);
 			}
 			return list;
@@ -587,20 +644,14 @@ namespace TDV
 		/// <summary>The number of the first enemy in this placement (enemies are numbered in file order).</summary>
 		private static int firstIndexOf(StrikeMissionSpec.Placement p)
 		{
-			int n = 0;
-			foreach (StrikeMissionSpec.Placement q in current.placements) {
-				if (q == p)
-					return n;
-				if (!q.isFriendly)
-					n += q.count;
-			}
-			return n;
+			return current.firstIndexOf(p);
 		}
 
 		/// <summary>Clears what is left of the last mission. Called as a new one is set up.</summary>
 		private static void reset()
 		{
-			lock (sync) {
+			lock (sync)
+			{
 				enemies = new Dictionary<String, Live>();
 				waves = new List<Wave>();
 			}
@@ -609,6 +660,8 @@ namespace TDV
 			destroyed = 0;
 			destroyedByEachOther = 0;
 			outcome = StrikeRules.Outcome.none;
+			failReason = null;
+			resetAreas();
 			endClaimed = 0;
 			warnedAttacker = false;
 			warnedMinute = false;
@@ -625,6 +678,7 @@ namespace TDV
 			carrierDamageOwed = 0f;
 			carrierWarnings = 0;
 			saidCarrierUnderAttack = false;
+			resetUnits();
 		}
 
 		/// <summary>Online: another pilot's game sank the carrier (cmd_strikeCarrierReached from the server). Network thread.</summary>
@@ -650,14 +704,18 @@ namespace TDV
 		private static void placeAll(Holder h)
 		{
 			// The carrier goes in first, so attackers know where to head.
-			List<StrikeMissionSpec.Placement> order = new List<StrikeMissionSpec.Placement>(current.placements);
+			List<StrikeMissionSpec.Placement> order = new List<StrikeMissionSpec.Placement>(current.lines);
 			order.Sort((a, b) => (b.kind == StrikeMissionSpec.Kind.carrier).CompareTo(a.kind == StrikeMissionSpec.Kind.carrier));
-			foreach (StrikeMissionSpec.Placement p in order) {
-				if (p.isWave) {
+			foreach (StrikeMissionSpec.Placement p in order)
+			{
+				if (p.isWave)
+				{
 					bool here = joinedPartway && elapsedMinutes >= p.after; // it came before we did
 					lock (sync)
 						waves.Add(new Wave { placement = p, arrived = here });
-					if (here)
+					if (here && p.launchedBy != null)
+						placeLaunched(h, p);
+					else if (here)
 						placeNear(h, p, Mission.player);
 					continue;
 				}
@@ -725,14 +783,16 @@ namespace TDV
 		{
 			int index = firstIndexOf(p), nth = 0;
 			ChopperGroup group = new ChopperGroup(); // one for each line that arrives; only realistic choppers use it
-			foreach (float[] spot in StrikeMissionSpec.positions(p)) {
+			foreach (float[] spot in StrikeMissionSpec.positions(p))
+			{
 				float[] pos = spot;
 				// A wave of choppers or fighters that would appear right on top of the player (who may well be over the
 				// spot the mission maker chose) comes in from further out, so it can be heard flying in (forum report, Dec 2026).
 				if (p.isAircraft && arrivingNear != null)
 					pos = StrikeMissionSpec.clearOf(spot[0], spot[1], arrivingNear.x, arrivingNear.y, StrikeMissionSpec.WaveClearMiles);
 				int mine = p.isFriendly ? -1 : index++, place = nth++;
-				lock (sync) {
+				lock (sync)
+				{
 					if (mine >= 0)
 						placedIndices.Add(mine);
 					if (mine >= 0 && goneBeforeArrival.Remove(mine))
@@ -751,11 +811,13 @@ namespace TDV
 				countTo(p, nth);
 			Projector o;
 			creatingEnemy = !p.isFriendly;
-			try {
+			try
+			{
 				o = create(p, pos[0], pos[1], group);
 				if (o == null)
 					return;
 				o.strikeGroup = p.group;
+				o.strikeMark = p.mark;
 				if (!p.isFriendly)
 					((MissionObjectBase)o).armForSkill();
 				if (isShared)
@@ -763,7 +825,9 @@ namespace TDV
 				else if (o.id == null)
 					o.setID(); // online, objects wait for an id from the server; the mission's own exist only here
 				h.add(o);
-			} finally {
+			}
+			finally
+			{
 				creatingEnemy = false;
 			}
 			if (p.isAlly)
@@ -772,7 +836,9 @@ namespace TDV
 				addAlliedGround((MissionObjectBase)o, p.kind);
 			if (!p.isFriendly)
 				lock (sync)
-					enemies[o.id] = new Live { obj = o, kind = p.kind, attacks = current.attacksCarrier(p), patrols = !p.isAircraft && (p.patrol > 0f || (current.attacksCarrier(p) && carrierSunk)), index = index };
+					enemies[o.id] = new Live { obj = o, kind = p.kind, mark = p.mark, required = current.isRequired(p), attacks = current.attacksCarrier(p), patrols = !p.isAircraft && p.destination == null && (p.patrol > 0f || (current.attacksCarrier(p) && carrierSunk)), index = index, launched = p.launchedBy != null };
+			if (o is EnemyCarrier ship && isOnline)
+				ship.tellHit = amount => Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_strikeArea, CSCommon.area_carrierHit, (short)index, (short)Math.Min(amount, EnemyCarrier.MostFromOneHit)));
 		}
 
 		// ---- Groups (Dec 2026): see GroupTactics for the rules. ----
@@ -879,7 +945,8 @@ namespace TDV
 				return;
 			Dictionary<int, List<Live>> members = new Dictionary<int, List<Live>>();
 			lock (sync)
-				foreach (Live l in enemies.Values) {
+				foreach (Live l in enemies.Values)
+				{
 					if (l.obj == null || l.obj.strikeGroup <= 0 || l.obj.damage <= 0 || l.obj.isRequestedTerminated)
 						continue;
 					List<Live> list;
@@ -895,7 +962,8 @@ namespace TDV
 			// What one member sees, all know, though each aircraft takes its time to answer. A radar station sees much further.
 			List<Projector> pilots = pilotsUp(pilot);
 			Dictionary<int, GroupSight> seenBy = new Dictionary<int, GroupSight>();
-			foreach (KeyValuePair<int, List<Live>> m in members) {
+			foreach (KeyValuePair<int, List<Live>> m in members)
+			{
 				List<Live> list = m.Value;
 				GroupLive g;
 				if (!groupLive.TryGetValue(m.Key, out g))
@@ -907,7 +975,8 @@ namespace TDV
 				long health = 0;
 				foreach (Live l in list)
 					health += l.obj.damage;
-				if (g.lastCount > 0 && (list.Count < g.lastCount || (list.Count == g.lastCount && health < g.lastHealth))) {
+				if (g.lastCount > 0 && (list.Count < g.lastCount || (list.Count == g.lastCount && health < g.lastHealth)))
+				{
 					// One of them was hit or lost: the group takes it to be the pilot nearest to it.
 					g.provoked = true;
 					float[] at = anchors[m.Key];
@@ -924,7 +993,8 @@ namespace TDV
 					if (now >= g.sightings[old][1])
 						g.sightings.Remove(old);
 				GroupSight sight = new GroupSight { pilots = pilots.ToArray(), calledSecondsAgo = new float[pilots.Count] };
-				for (int i = 0; i < pilots.Count; i++) {
+				for (int i = 0; i < pilots.Count; i++)
+				{
 					long[] s;
 					sight.calledSecondsAgo[i] = g.sightings.TryGetValue(pilots[i], out s) ? (now - s[0]) / 1000f : -1f;
 				}
@@ -932,21 +1002,22 @@ namespace TDV
 			}
 			sights = seenBy;
 
-			bool carrierAfloat = carrier != null && !carrierSunk && carrier.damage > 0 && !carrier.isRequestedTerminated;
 			Dictionary<int, GroupTactics.Station> result = new Dictionary<int, GroupTactics.Station>();
-			foreach (GroupPlan plan in current.groupPlans.Values) {
+			foreach (GroupPlan plan in current.groupPlans.Values)
+			{
 				List<Live> list;
 				if (plan.stance == GroupStance.none || !members.TryGetValue(plan.number, out list))
 					continue;
 				GroupLive g = groupLive[plan.number];
 				float[] anchor = anchors[plan.number];
-				if (!g.hasHome) {
+				if (!g.hasHome)
+				{
 					g.hasHome = true;
 					g.homeX = anchor[0];
 					g.homeY = anchor[1];
 				}
 				bool ground = list.Exists(l => !(l.obj is Aircraft));
-				float[] movers = middle(list, l => l.obj is Tank || l.obj is BattleShip);
+				float[] movers = middle(list, l => takesRoute(l.obj));
 				// Its own ground objects if it has any; a group of aircraft alone stays where it started.
 				float[] own = ground ? anchor : new float[] { g.homeX, g.homeY };
 
@@ -957,11 +1028,15 @@ namespace TDV
 				float[] sendTo = null; // where its tanks and ships are sent, if anywhere
 				float sx = 0f, sy = 0f;
 				bool sector = plan.objective == GroupObjective.sector && SectorMath.tryParseCenter(plan.sector, out sx, out sy);
-				switch (plan.stance) {
-					case GroupStance.offensive: {
-							float[] target = plan.objective == GroupObjective.carrier && carrierAfloat ? new float[] { carrier.x, carrier.y }
+				switch (plan.stance)
+				{
+					case GroupStance.offensive:
+						{
+							Projector victim = plan.objective == GroupObjective.carrier ? attackTarget(anchor[0], anchor[1]) : null; // the carrier, or the convoy
+							float[] target = victim != null ? new float[] { victim.x, victim.y }
 								: sector ? new float[] { sx, sy } : null;
-							if (target == null) {
+							if (target == null)
+							{
 								s.chasesPilots = true; // the pilots are the target, or the carrier is gone
 								break;
 							}
@@ -973,7 +1048,8 @@ namespace TDV
 								sendTo = target;
 							break;
 						}
-					case GroupStance.defensive: {
+					case GroupStance.defensive:
+						{
 							float[] other;
 							float[] protects = sector ? new float[] { sx, sy }
 								: plan.objective == GroupObjective.group && anchors.TryGetValue(plan.otherGroup, out other) ? other : own;
@@ -994,13 +1070,15 @@ namespace TDV
 
 				// Send the tanks and ships; again whenever the place has moved a mile (a group they protect drives on).
 				if (sendTo != null && movers != null
-					&& (!g.routed || Degrees.getDistanceBetween(g.routeX, g.routeY, sendTo[0], sendTo[1]) > 1f)) {
+					&& (!g.routed || Degrees.getDistanceBetween(g.routeX, g.routeY, sendTo[0], sendTo[1]) > 1f))
+				{
 					g.routed = true;
 					g.routeX = sendTo[0];
 					g.routeY = sendTo[1];
 					lock (sync)
 						foreach (Live l in list)
-							if (l.obj is Tank || l.obj is BattleShip) {
+							if (takesRoute(l.obj))
+							{
 								((MissionObjectBase)l.obj).instructions = squareRoute(sendTo[0] - GroupHoldSquareMiles / 2f,
 									sendTo[1] - GroupHoldSquareMiles / 2f, GroupHoldSquareMiles);
 								l.patrols = true;
@@ -1016,7 +1094,8 @@ namespace TDV
 			float x = 0f, y = 0f;
 			int n = 0;
 			foreach (Live l in list)
-				if (which(l)) {
+				if (which(l))
+				{
 					x += l.obj.x;
 					y += l.obj.y;
 					n++;
@@ -1042,21 +1121,24 @@ namespace TDV
 
 		private static Projector create(StrikeMissionSpec.Placement p, float x, float y, ChopperGroup group)
 		{
-			switch (p.kind) {
+			switch (p.kind)
+			{
 				case StrikeMissionSpec.Kind.sam:
 					return new SAM(x, y);
 				case StrikeMissionSpec.Kind.tower:
 					return new GuardTower(x, y);
 				case StrikeMissionSpec.Kind.radar:
 					return new RadarTower(x, y, false);
-				case StrikeMissionSpec.Kind.tank: {
+				case StrikeMissionSpec.Kind.tank:
+					{
 						Tank t = new Tank(x, y, route(p, x, y));
 						t.armForStrikeMission();
 						return t;
 					}
 				case StrikeMissionSpec.Kind.battleship:
 					return new BattleShip(x, y, route(p, x, y));
-				case StrikeMissionSpec.Kind.chopper: {
+				case StrikeMissionSpec.Kind.chopper:
+					{
 						Chopper c = new Chopper(x, y);
 						c.listNumber = ++nextChopper; // "Chopper 3", as fighters are numbered (forum request)
 						if (p.realistic)
@@ -1066,18 +1148,30 @@ namespace TDV
 						c.strikeSlot = nextAircraftSlot++;
 						return c;
 					}
-				case StrikeMissionSpec.Kind.fighter: {
+				case StrikeMissionSpec.Kind.fighter:
+					{
 						nextFighter = nextFighter % 6 + 1;
 						Aircraft f = new Aircraft(0, 1500, "f" + nextFighter, true, new Track(Options.currentTrack));
 						f.x = x;
 						f.y = y;
 						f.flyJet(p.jet);
-						f.startAtHeight(15000f);
+						f.startAtHeight(p.launchedBy != null ? EnemyCarrier.LaunchFeet : 15000f);
 						f.giveStrikeOrder(orderFor(p), p.patrol);
 						f.pilotRank = p.rank;
 						f.strikeSlot = nextAircraftSlot++;
 						return f;
 					}
+				case StrikeMissionSpec.Kind.bomber:
+					return createBomber(p, x, y);
+				case StrikeMissionSpec.Kind.truck:
+					{
+						Truck t = new Truck(x, y, route(p, x, y));
+						t.listNumber = ++nextTruck;
+						sendTruck(t, p);
+						return t;
+					}
+				case StrikeMissionSpec.Kind.enemycarrier:
+					return new EnemyCarrier(x, y, route(p, x, y));
 				case StrikeMissionSpec.Kind.ally:
 				case StrikeMissionSpec.Kind.allychopper:
 					return createAlly(p, x, y);
@@ -1085,8 +1179,10 @@ namespace TDV
 				case StrikeMissionSpec.Kind.allytower:
 				case StrikeMissionSpec.Kind.allytank:
 				case StrikeMissionSpec.Kind.allybattleship:
+				case StrikeMissionSpec.Kind.allytruck:
 					return createAlliedGround(p, x, y);
-				case StrikeMissionSpec.Kind.carrier: {
+				case StrikeMissionSpec.Kind.carrier:
+					{
 						AircraftCarrier c = new AircraftCarrier(x, y);
 						c.neutralizeSpeed(0f); // at anchor, so there is a fixed point to defend
 						c.showInList = true; // on the lock list, so the player can check where it is (your weapons won't fire at it)
@@ -1106,16 +1202,22 @@ namespace TDV
 		{
 			Instructions i = new Instructions();
 			bool attacks = current != null ? current.attacksCarrier(p) : p.attacks; // its own line, or its group's settings
-			if (attacks && carrier != null && carrierSunk) {
+			if (attacks && carrier != null && carrierSunk)
+			{
 				return squareRoute(carrier.x, carrier.y, AfterCarrierPatrolMiles); // too late to attack it
-			} else if (attacks && carrier != null) {
+			}
+			else if (attacks && carrier != null)
+			{
 				i.addNode(true, carrier.x, carrier.y);
-			} else if (p.patrol > 0f) {
+			}
+			else if (p.patrol > 0f)
+			{
 				i.addNode(true, x + p.patrol, y);
 				i.addNode(true, x + p.patrol, y + p.patrol);
 				i.addNode(true, x, y + p.patrol);
 				i.addNode(true, x, y);
-			} else
+			}
+			else
 				i.addNode(true, x, y);
 			return i;
 		}
@@ -1153,13 +1255,15 @@ namespace TDV
 		{
 			MissionObjectBase best = null;
 			lock (sync)
-				foreach (Live l in enemies.Values) {
+				foreach (Live l in enemies.Values)
+				{
 					if (l.kind != StrikeMissionSpec.Kind.sam && l.kind != StrikeMissionSpec.Kind.tower && l.kind != StrikeMissionSpec.Kind.radar)
 						continue;
 					if (l.obj.damage <= 0 || l.obj.isRequestedTerminated)
 						continue;
 					float d = Degrees.getDistanceBetween(x, y, l.obj.x, l.obj.y);
-					if (d <= miles) {
+					if (d <= miles)
+					{
 						miles = d;
 						best = (MissionObjectBase)l.obj;
 					}
@@ -1167,20 +1271,33 @@ namespace TDV
 			return best;
 		}
 
-		private static int wavesToCome()
+		/// <summary>How many enemies still have to be destroyed, here now or in waves to come.</summary>
+		private static int leftToDestroy()
 		{
 			int n = 0;
 			lock (sync)
+			{
+				foreach (Live l in enemies.Values)
+					if (l.required)
+						n++;
 				foreach (Wave w in waves)
-					if (!w.arrived)
+					if (!w.arrived && current.isRequired(w.placement))
 						n += w.placement.count;
-			return n;
+				return n - current.requiredAmong(goneBeforeArrival); // only online: waves another pilot destroyed before they came in here
+			}
 		}
 
-		private static int enemiesAlive()
+		/// <summary>Who destroyed this enemy, which decides what happens if it's marked don't kill.</summary>
+		private static StrikeMissionSpec.Destroyer destroyerOf(Projector v)
 		{
-			lock (sync)
-				return enemies.Count;
+			Projector by = v.destroyedBy;
+			if (by == null) // an aircraft that flew into the ground; nothing else goes down by itself
+				return v is Aircraft ? StrikeMissionSpec.Destroyer.nobody : StrikeMissionSpec.Destroyer.pilot;
+			if (isAlly(by))
+				return StrikeMissionSpec.Destroyer.ally;
+			// Online also by role, because a pilot's missile can hit after they came back in a new jet.
+			bool pilot = ReferenceEquals(by, Mission.player) || (isOnline && by is Aircraft && by.role != OnlineRole.none && !by.isStrikeCraft);
+			return pilot ? StrikeMissionSpec.Destroyer.pilot : StrikeMissionSpec.Destroyer.nobody;
 		}
 
 		private static float nearestAttackerMiles()
@@ -1188,8 +1305,10 @@ namespace TDV
 			float best = Single.MaxValue;
 			if (carrier == null || carrierSunk)
 				return best;
-			lock (sync) {
-				foreach (Live l in enemies.Values) {
+			lock (sync)
+			{
+				foreach (Live l in enemies.Values)
+				{
 					if (!l.attacks)
 						continue;
 					float d = Degrees.getDistanceBetween(l.obj.x, l.obj.y, carrier.x, carrier.y);
@@ -1207,14 +1326,15 @@ namespace TDV
 		/// </summary>
 		private static void attackCarrier(double seconds)
 		{
-			if (carrier == null || carrierSunk || carrier.isRequestedTerminated || carrier.damage <= 0)
+			if (carrier == null || carrierSunk || carrier.isRequestedTerminated || carrier.damage <= 0 || current.goal == StrikeMissionSpec.Goal.escort)
 				return;
 			float perSecond = 0f;
 			List<KeyValuePair<Projector, float>> firing = new List<KeyValuePair<Projector, float>>();
 			lock (sync)
 				foreach (Live l in enemies.Values)
 					if (l.attacks && l.obj.damage > 0
-						&& Degrees.getDistanceBetween(l.obj.x, l.obj.y, carrier.x, carrier.y) <= StrikeRules.CarrierAttackMiles) {
+						&& Degrees.getDistanceBetween(l.obj.x, l.obj.y, carrier.x, carrier.y) <= StrikeRules.CarrierAttackMiles)
+					{
 						float rate = StrikeRules.carrierDamagePerSecond(l.kind);
 						perSecond += rate;
 						if (rate > 0f)
@@ -1222,7 +1342,8 @@ namespace TDV
 					}
 			if (perSecond <= 0f)
 				return;
-			if (!saidCarrierUnderAttack) {
+			if (!saidCarrierUnderAttack)
+			{
 				saidCarrierUnderAttack = true;
 				say("The carrier is under attack!");
 			}
@@ -1235,7 +1356,13 @@ namespace TDV
 			int taken = Math.Min(whole, carrier.damage);
 			foreach (KeyValuePair<Projector, float> f in firing)
 				CombatRecorder.carrierHit(f.Key, taken * (double)f.Value / perSecond);
-			carrier.hit(Math.Min(whole, carrier.damage), Interaction.Cause.destroyedByWeapon);
+			wearDownCarrier(whole);
+		}
+
+		/// <summary>Takes this much off the carrier, and says how it's holding up.</summary>
+		private static void wearDownCarrier(int points)
+		{
+			carrier.hit(Math.Min(points, carrier.damage), Interaction.Cause.destroyedByWeapon);
 			int health = carrier.getHealthPercent();
 			int before = carrierWarnings;
 			while (carrierWarnings < StrikeRules.CarrierHealthWarnings.Length && health > 0
@@ -1263,11 +1390,13 @@ namespace TDV
 				Mission.refueler.hit(Mission.refueler.damage + 1, Interaction.Cause.destroyedByWeapon);
 			lock (sync)
 				foreach (Live l in enemies.Values)
-					if (l.attacks && l.obj is MissionObjectBase m && !(l.obj is Aircraft)) {
+					if (l.attacks && l.obj is MissionObjectBase m && !(l.obj is Aircraft) && current.goal != StrikeMissionSpec.Goal.escort)
+					{
 						m.instructions = squareRoute(l.obj.x, l.obj.y, AfterCarrierPatrolMiles);
 						l.patrols = true;
 					}
-			if (isOnline && byPilot == null && !reportedCarrier) {
+			if (isOnline && byPilot == null && !reportedCarrier)
+			{
 				reportedCarrier = true;
 				Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_strikeCarrierReached));
 			}
@@ -1295,9 +1424,12 @@ namespace TDV
 			// In a co-op strike with allies two threads can call it (keepGoing). One at a time.
 			if (!Monitor.TryEnter(tickGuard))
 				return;
-			try {
+			try
+			{
 				moveOn(player);
-			} finally {
+			}
+			finally
+			{
 				Monitor.Exit(tickGuard);
 			}
 		}
@@ -1312,9 +1444,13 @@ namespace TDV
 				return; // our jet is in the game but the mission isn't yet; what the server says waits until it is
 			sharedTick();
 			if (isOnline)
+			{
 				applyRemoteKills();
+				applyRemoteHits();
+			}
 			String sunkBy = carrierSunkBy;
-			if (sunkBy != null && !carrierSunk) {
+			if (sunkBy != null && !carrierSunk)
+			{
 				// Another pilot's game sank it: ours goes down too.
 				carrierLost(sunkBy);
 				if (carrier != null && carrier.damage > 0)
@@ -1329,7 +1465,8 @@ namespace TDV
 				((MissionObjectBase)l.obj).moveNext();
 
 			long now = Environment.TickCount64;
-			if (!isOnline) {
+			if (!isOnline)
+			{
 				// Online nothing pauses, and the server keeps the clock.
 				startedAtMs += StrikeRules.stoppedFor(lastTickMs, now);
 				lastTickMs = now;
@@ -1341,35 +1478,48 @@ namespace TDV
 			double minutes = elapsedMinutes;
 			updateGroups(player ?? (Projector)Mission.player, now);
 			attackCarrier(Math.Min(since, 2.0));
+			attackConvoy(Math.Min(since, 2.0));
+			fireFromBombers(now);
+			cancelLaunches();
 
 			List<Wave> due = new List<Wave>();
 			lock (sync)
 				foreach (Wave w in waves)
-					if (!w.arrived && minutes >= w.placement.after) {
+					if (!w.arrived && minutes >= w.placement.after)
+					{
 						w.arrived = true;
 						due.Add(w);
 					}
-			foreach (Wave w in due) {
+			foreach (Wave w in due)
+			{
 				Projector me = player ?? (Projector)Mission.player;
-				placeNear(Interaction.holderAt(0), w.placement, me);
+				if (w.placement.launchedBy != null)
+					placeLaunched(Interaction.holderAt(0), w.placement);
+				else
+					placeNear(Interaction.holderAt(0), w.placement, me);
 				say(StrikeRules.waveText(w.placement));
 			}
 
 			float attacker = nearestAttackerMiles();
-			if (!warnedAttacker && current.goal == StrikeMissionSpec.Goal.defend && attacker <= StrikeRules.DefendWarningMiles) {
+			if (!warnedAttacker && current.goal == StrikeMissionSpec.Goal.defend && attacker <= StrikeRules.DefendWarningMiles)
+			{
 				warnedAttacker = true;
 				say($"Warning: an attacker is {(int)Math.Ceiling(attacker)} miles from the carrier!");
 			}
-			if (!warnedMinute && current.timeLimit >= 2f && current.timeLimit - minutes <= 1.0) {
+			if (!warnedMinute && current.timeLimit >= 2f && current.timeLimit - minutes <= 1.0)
+			{
 				warnedMinute = true;
 				say("One minute left.");
 			}
 
+			watchTrucks();
+			bool lostOverArea = updateAreas(player ?? (Projector)Mission.player, minutes);
 			if (isOnline)
 				return; // the server keeps the clock and ends the mission for everyone (carrierLost tells it of a sinking)
-			StrikeRules.Outcome o = StrikeRules.decide(current, false, false, enemiesAlive() + wavesToCome(), carrierSunk, minutes);
-			if (o == StrikeRules.Outcome.outOfTime || o == StrikeRules.Outcome.carrierReached
-				|| (o == StrikeRules.Outcome.won && current.goal == StrikeMissionSpec.Goal.defend)) {
+			StrikeRules.Outcome o = lostOverArea ? outcome : StrikeRules.decide(current, false, false, leftToDo(), carrierSunk, minutes, inGoalArea, isConvoyLost);
+			if (lostOverArea || o == StrikeRules.Outcome.outOfTime || o == StrikeRules.Outcome.carrierReached || o == StrikeRules.Outcome.convoyLost
+				|| (o == StrikeRules.Outcome.won && (current.goal != StrikeMissionSpec.Goal.destroy || current.goalArea != null)))
+			{
 				outcome = o;
 				// Nothing was destroyed to end the game, so start the end here, as Interaction.kill does.
 				if (claimEnd())
@@ -1382,7 +1532,8 @@ namespace TDV
 		{
 			if (current == null)
 				return;
-			if (carrier != null && ReferenceEquals(v, carrier) && v.damage <= 0) {
+			if (carrier != null && ReferenceEquals(v, carrier) && v.damage <= 0)
+			{
 				carrierLost(carrierSunkBy);
 				return;
 			}
@@ -1390,14 +1541,16 @@ namespace TDV
 				return;
 			Live l;
 			int left;
-			lock (sync) {
+			lock (sync)
+			{
 				if (!enemies.TryGetValue(v.id, out l))
 					return;
 				enemies.Remove(v.id);
 			}
 			if (v.damage > 0)
 				return; // removed without being destroyed, such as at the end of the game
-			if (isShared) {
+			if (isShared)
+			{
 				if (!l.told)
 					sharedKill(l);
 				return;
@@ -1410,25 +1563,29 @@ namespace TDV
 				destroyedByEachOther++;
 			else
 				destroyed++;
-			CombatRecorder.strikeKill(byAlly ? "Allies" : l.remoteBy, l.kind);
-			left = enemiesAlive() + wavesToCome();
-			if (isOnline) {
-				left -= goneBeforeArrivalCount();
+			CombatRecorder.strikeKill(byAlly ? "Allies" : l.remoteBy == "" ? "Nobody" : l.remoteBy, l.kind);
+			left = leftToDestroy();
+			String text = StrikeRules.destroyedText(current, l.mark, l.kind, Math.Max(0, left));
+			if (isOnline)
+			{
 				// Also after we were shot down: a missile we fired before that can still destroy something.
-				if (l.remoteBy == null)
+				if (l.remoteBy == null && current.hasMarks) // a server that took this mission reads who did it
+					Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_strikeDestroyed, (short)l.index,
+						(byte)(destroyerOf(v) == StrikeMissionSpec.Destroyer.pilot ? 0 : 1)));
+				else if (l.remoteBy == null)
 					Client.sendData(CSCommon.buildCMDString(CSCommon.cmd_strikeDestroyed, (short)l.index));
-				say((l.remoteBy == null ? "" : Common.pilotWithJet(l.remoteBy) + ": ") + StrikeRules.destroyedText(l.kind, Math.Max(0, left)));
+				say((String.IsNullOrEmpty(l.remoteBy) ? "" : Common.pilotWithJet(l.remoteBy) + ": ") + text);
 				return; // the server decides when the mission is won
 			}
-			if (left <= 0 && outcome == StrikeRules.Outcome.none)
+			StrikeMissionSpec.Destroyer who = destroyerOf(v);
+			if (outcome == StrikeRules.Outcome.none && current.losesMission(l.mark, who))
+			{
+				failReason = StrikeMissionSpec.dontKillDestroyed(l.kind, byAlly ? Common.spokenNameOf(by) : who == StrikeMissionSpec.Destroyer.pilot ? "you" : null);
+				outcome = StrikeRules.Outcome.dontKillDestroyed; // Interaction.kill ends the game, as for a win
+			}
+			if (leftToDo() <= 0 && outcome == StrikeRules.Outcome.none && current.goalArea == null)
 				outcome = StrikeRules.Outcome.won;
-			say((byAlly ? Common.spokenNameOf(by) + ": " : "") + StrikeRules.destroyedText(l.kind, left));
-		}
-
-		private static int goneBeforeArrivalCount()
-		{
-			lock (sync)
-				return goneBeforeArrival.Count;
+			say((byAlly ? Common.spokenNameOf(by) + ": " : "") + text);
 		}
 
 		/// <summary>
@@ -1456,23 +1613,36 @@ namespace TDV
 		{
 			if (current == null)
 				return "";
-			if (watchOnly) {
+			if (watchOnly)
+			{
 				List<int> gone;
 				lock (sync)
 					gone = new List<int>(watchDestroyed);
 				return StrikeRules.watchStatus(current, gone, elapsedMinutes);
 			}
-			SortedDictionary<StrikeMissionSpec.Kind, int> left = new SortedDictionary<StrikeMissionSpec.Kind, int>();
+			StrikeRules.EnemiesLeft left = new StrikeRules.EnemiesLeft();
 			lock (sync)
+			{
 				foreach (Live l in enemies.Values)
-					left[l.kind] = (left.TryGetValue(l.kind, out int n) ? n : 0) + 1;
+					if (l.launched)
+						left.launched++;
+					else
+						left.add(l.mark, l.kind);
+				foreach (Wave w in waves)
+					if (!w.arrived && w.placement.launchedBy != null)
+						left.aboard += w.placement.count;
+					else if (!w.arrived && !w.placement.isFriendly)
+						left.addToCome(w.placement.mark, w.placement.count);
+			}
 			AircraftCarrier afloat = missionCarrier;
-			String s = StrikeRules.status(current, left, wavesToCome(), elapsedMinutes, nearestAttackerMiles(),
+			String s = StrikeRules.status(current, left, elapsedMinutes, nearestAttackerMiles(),
 				afloat != null ? afloat.getHealthPercent() : -1);
+			s += areasText(player);
 			s += alliesText();
 			if (carrier != null && carrierSunk)
 				s += " The carrier has been sunk.";
-			else if (carrier != null && player != null) {
+			else if (carrier != null && player != null)
+			{
 				int course = Degrees.GetDegreesBetween(player.x, player.y, carrier.x, carrier.y);
 				float miles = Degrees.getDistanceBetween(player.x, player.y, carrier.x, carrier.y);
 				s += $" The carrier is on course {course}, {Math.Round(miles, 1).ToString(System.Globalization.CultureInfo.InvariantCulture)} miles.";
@@ -1488,7 +1658,8 @@ namespace TDV
 			if (current == null)
 				return;
 			Projector p = Mission.player;
-			if (isOnline) {
+			if (isOnline)
+			{
 				// The server says how the mission went, to everyone at once.
 				if (downedWatching || watchOnly)
 					return; // they were watching; the server's result is what they hear
@@ -1497,14 +1668,15 @@ namespace TDV
 				return;
 			}
 			StrikeRules.Outcome o = outcome;
-			if (o == StrikeRules.Outcome.none) {
+			if (o == StrikeRules.Outcome.none)
+			{
 				bool down = p == null || p.damage <= 0;
 				o = down ? StrikeRules.Outcome.playerDown : StrikeRules.Outcome.landedEarly;
 				if (p != null && p.cause == Interaction.Cause.quitGame)
 					return;
 			}
 			TimeSpan elapsed = TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64 - startedAtMs));
-			SapiSpeech.speak(StrikeRules.summary(current, o, destroyed, elapsed, destroyedByAllies, destroyedByEachOther), SapiSpeech.SpeakFlag.interruptable);
+			SapiSpeech.speak(StrikeRules.summary(current, o, destroyed, elapsed, destroyedByAllies, destroyedByEachOther, failReason), SapiSpeech.SpeakFlag.interruptable);
 		}
 
 		/// <summary>The opening briefing, with the player's own keys.</summary>
@@ -1514,7 +1686,7 @@ namespace TDV
 			return StrikeRules.briefing(current, "Tab then O",
 				helpKey == null ? null : KeyHelp.assignmentName(helpKey[0], helpKey[1]),
 				current.allyCount == 0 || !leadsSquad ? null : keyName(Aircraft.Action.squadMenu), keyName(Aircraft.Action.dispatchMenu), enemySkill, PhoneEditing.on,
-				current.allyCount == 0 ? null : otherLeader);
+				current.allyCount == 0 ? null : otherLeader, isOnline);
 		}
 
 		private static void say(String text)

@@ -31,16 +31,14 @@
 * Changes (Dec 29 2026, forum request): allied fighters in strike missions: their orders come first (AircraftAlly.cs), and S opens the squad menu.
 * Changes (Dec 30 2026, forum request): allied fighters wait on the ground and land (AircraftAllyLanding.cs), and carry only their jet's weapons; D opens the dispatch menu.
 * Changes (Dec 30 2026, co-op allies): allies in co-op strikes: enemy and allied aircraft one pilot's game flies for everyone; see AircraftShared.cs.
+* Changes (Jan 2 2027, player request): the heavy bomber.
 */
-using BPCSharedComponent;
 using BPCSharedComponent.ExtendedAudio;
 using BPCSharedComponent.Input;
 using BPCSharedComponent.VectorCalculation;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -328,10 +326,7 @@ namespace TDV
 		private int fireTimeStamp;
 		private int cruiseFire;
 		private const int barrelRate = 10; //degrees per second
-		private int[] volumeArray;
-		private const byte numVolumes = 11;
 		private String prevSector;
-		private String lastTrainingFile; //the last file played in training mode
 		private String lockTag; //used to specify the tag that this object
 								//should lock on to if we've received
 								//a lock command from the server.
@@ -368,11 +363,9 @@ namespace TDV
 		private byte brakeTick;
 		private bool RIOHealthWarned;
 		private bool RIOEngineWarned;
-		private string input;
 		private bool sayRelative;
 		//two vars below used to stop messages from replaying
 		//once aircraft unmutes and alarms start playing
-		private bool loopedThrough;
 		// These and readingInput and iteratingActions are how the input thread and the game thread take turns.
 		// Volatile, so a thread waiting on one always sees what the other thread wrote.
 		private volatile bool actionsThreadRunning;
@@ -421,7 +414,6 @@ namespace TDV
 		private const byte minClearDeg = 5;
 		private bool m_isLandingGearRetracted;
 		private int gearWarningTime, maxGearWarningTime;
-		private int weightWarningTime, maxWeightWarningTime;
 		private bool m_isOnRunway;
 		private byte m_lap;
 		private bool m_isTurning;
@@ -429,7 +421,6 @@ namespace TDV
 		private bool m_isElevating;
 		private float elevationAltitude;
 		private bool checkForAltitude;
-		private bool m_isLifting;
 
 		//The speed at which the nose angle will change viz. value of 5 represents 5 degrees every tick
 		private int m_liftSpeed = 1;
@@ -499,22 +490,12 @@ namespace TDV
 			}
 		}
 
-		private int soundDecayFactor
-		{
-			get { return (-1000); }
-		}
 		private bool isLandingGearRetracted
 		{
 			get { return (m_isLandingGearRetracted); }
 			set { m_isLandingGearRetracted = value; }
 		}
 
-		//Flag to determine if has just taken off
-		private bool isLifting
-		{
-			get { return (m_isLifting); }
-			set { m_isLifting = value; }
-		}
 		// If aircraft is on a runway, returns true; otherwise, false
 		public bool isOnRunway
 		{
@@ -618,7 +599,8 @@ namespace TDV
 		public Aircraft(Int16 direction, Int16 maxSpeed, string name, bool isAI, Track currentTrack, bool respawning = false)
 			: base(direction, maxSpeed, name, isAI, null) //initialize the underlying projector. 
 		{ //This will also give this object its ID
-			if (!isAI && Options.mode == Options.Modes.training) {
+			if (!isAI && Options.mode == Options.Modes.training)
+			{
 				playAlarms = false;
 				trainingNames = new String[] {"toa1-", "toa2-", "hs", "to", "lo1-", "tu", "sa", "pig", "iaoa", "ahd",
 					"loahd", "tt0", "tbu", "cs", "boa",
@@ -630,7 +612,6 @@ namespace TDV
 					"", "stsw", "dt1000", "tog", "land",
 					"gland", "bland"};
 			}
-			lastTrainingFile = null;
 			lastStatusCommand = Status.none;
 			facingState = FacingState.upright;
 			//let maxthrottleposition be rpm at which 800 mph is achieved
@@ -643,10 +624,11 @@ namespace TDV
 			minThrottlePosition /= throttleSpan;
 			if (Options.autoPlay && name.Equals("o"))
 				autoPlayTarget = true;
-			maxWeightWarningTime = 30000;
-			if (!isAI) {
+			if (!isAI)
+			{
 				setEngineDamagePoints(3000);
-				if (DXInput.isJSEnabled()) {
+				if (DXInput.isJSEnabled())
+				{
 					DXInput.setJSSliderRange(minThrottlePosition, maxThrottlePosition);
 					DXInput.setJSZRange(minThrottlePosition, maxThrottlePosition);
 				}
@@ -657,12 +639,12 @@ namespace TDV
 			liftSpeed = 200;
 			isObject = false;
 			actionsArray = new List<Action>();
-			volumeArray = new int[numVolumes];
 			isOnRunway = true;
 			firstLaunch = true;
 			setDamagePoints(
 				(isMissionFighter()) ? 2500 : 2000);
-			if (Common.ACBMode) {
+			if (Common.ACBMode)
+			{
 				if (autoPlayTarget)
 					setDamagePoints(15000);
 				else
@@ -683,7 +665,8 @@ namespace TDV
 			this.currentStraightaway = this.currentTrack.getStraightaway(0);
 			lap = 1;
 			createWeaponInstance();
-			if (isAI) {
+			if (isAI)
+			{
 				x = Interaction.getAndUpdateX();
 				// Online, other pilots wait on the runway spread out to both sides of us rather than all to the right.
 				if (Options.isPlayingOnline)
@@ -693,16 +676,20 @@ namespace TDV
 			}
 			loadSounds();
 			engine.setFrequency(freqInterval());
-			if (!isAI && !Options.loadedFromMainMenu && !respawning) {
+			if (!isAI && !Options.loadedFromMainMenu && !respawning)
+			{
 				Common.playUntilKeyPress(DSound.SoundPath + "/su.ogg");
 			}
 			if (!isMissionFighter() && !isInherited() && !Options.initializingLoad) //don't start chopper motor
 				playSound(engine, false, true);
-			if (!isAI) {
+			if (!isAI)
+			{
 				if (Options.mode == Options.Modes.training)
 					acHistory = new List<Action>();
-				if (!Options.loadedFromMainMenu && Options.mode != Options.Modes.training) {
-					if (!Options.isPlayingOnline) {
+				if (!Options.loadedFromMainMenu && Options.mode != Options.Modes.training)
+				{
+					if (!Options.isPlayingOnline)
+					{
 						Common.playUntilKeyPress(DSound.SoundPath + "/cc"
 							+ ((Mission.isMission) ? Common.getRandom(3, 4) : Common.getRandom(1, 2)) + ".ogg", 1);
 					} //if !online
@@ -716,7 +703,8 @@ namespace TDV
 			if (Mission.isMission && Options.isDemo)
 				totalTime = 0;
 
-			if (isMissionFighter()) {
+			if (isMissionFighter())
+			{
 				startAtHeight(15000f);
 				if (!isAllied) // allies carry what their jet does, and can rearm on the carrier
 					weapon.setInfiniteAmmunition();
@@ -740,14 +728,16 @@ namespace TDV
 			trainer1 = t1;
 			trainer2 = t2;
 			trainer3 = t3;
-			if (t1) {
+			if (t1)
+			{
 				if (Mission.player.z + 10000.0 >= 50000.0)
 					startAtHeight(Mission.player.z - 10000f);
 				else
 					startAtHeight(Mission.player.z + 10000f);
 				liftSpeed = 0; //don't let them follow player.
 			}
-			if (t2) {
+			if (t2)
+			{
 				// The second practice jet holds still while you turn round and shoot it, and the lesson keeps it
 				// at your height. It used to take off and follow your height only while you were above the hard
 				// deck, so after a split-S that dropped you below 10,000 feet it stayed high, out of firing range,
@@ -780,12 +770,14 @@ namespace TDV
 				kf = true;
 			if (Options.mode != Options.Modes.mission || Options.mode == Options.Modes.training)
 				return;
-			if (target is MidAirRefueler || target is AircraftCarrier) {
+			if (target is MidAirRefueler || target is AircraftCarrier)
+			{
 				// We need to set the self-destruct time here since this is a cross thread operation.
 				// Once we set the selfdest time, the aircraft loop will pick up that this object is ready to be self-destructed and the pilot will go rogue.
 				// The previous implementation was to call selfDestruct() directly but this was resulting in a race condition since the player's damage was dropping to 0, so all objects were terminating. This meant that sometimes the self destruct message would not play.
 				selfDestructTime = 2 * 60 * 1000;
-			} else
+			}
+			else
 				playRIO(soundPath + "he7"
 				+ Common.getRandom(1, 5)
 					+ ".wav", false);
@@ -796,12 +788,14 @@ namespace TDV
 			System.Diagnostics.Trace.WriteLine("Before hit check for " + name);
 			if (!hit())
 				performDeaths(); //Hit may become true here
-			if (hit() && !isRequestedTerminated) {
+			if (hit() && !isRequestedTerminated)
+			{
 				die(cause); //isRequestedTerminated is set here
 				return;
 			}
 			System.Diagnostics.Trace.WriteLine("Before readyToTerminate check for " + name);
-			if (readyToTerminate()) {
+			if (readyToTerminate())
+			{
 				freeResources();
 				if (!isAI)
 					terminateInput();
@@ -812,12 +806,16 @@ namespace TDV
 				return;
 			updateEngineSound();
 			System.Diagnostics.Trace.WriteLine("Before first move check for " + name);
-			if (firstMove && !allyOnGround) { // an ally waiting on the ground has its engines off
-				if (Options.mode == Options.Modes.mission) {
+			if (firstMove && !allyOnGround)
+			{ // an ally waiting on the ground has its engines off
+				if (Options.mode == Options.Modes.mission)
+				{
 					System.Diagnostics.Trace.WriteLine("First move, and mission for " + name);
 					playSound(engine, true, true);
 					firstMove = false;
-				} else {
+				}
+				else
+				{
 					System.Diagnostics.Trace.WriteLine("First move, and !mission for " + name);
 					playSound(engine, true, true);
 					firstMove = false;
@@ -839,12 +837,14 @@ namespace TDV
 				return; // online, waiting on the carrier's deck to be rearmed and launched
 			if (holdAllyOnGround())
 				return; // an ally on the runway or the carrier, until it is told to take off
-			if (!enginesOff) {
+			if (!enginesOff)
+			{
 				fadeEngines();
 				playSound(engine, false, true);
 				if (DSound.isPlaying(enginesLaunch))
 					playSound(enginesLaunch, false, false);
-				if (!isInherited()) {
+				if (!isInherited())
+				{
 					if (DSound.isPlaying(jetRumble))
 						playSound(jetRumble, false, true);
 					if (!isOnRunway && !DSound.isPlaying(jetRumble)) //if it was stopped restart it
@@ -853,7 +853,8 @@ namespace TDV
 			} //if !enginesOff
 
 			//Update Aircraft position
-			if (!isInTurn) {
+			if (!isInTurn)
+			{
 				if (!isOnRunway)
 					currentDistance += Common.convertToTickDistance(speed);
 				updateTotalDistance();
@@ -867,7 +868,8 @@ namespace TDV
 			if (!isFalling && isStallCondition())
 				isFalling = true;
 
-			if (Options.isRacing && !requestedLand && !raceComplete) {
+			if (Options.isRacing && !requestedLand && !raceComplete)
+			{
 				if ((currentDistance >= currentStraightaway.length)
 					&& (!isInTurn))
 					isInTurn = true;
@@ -875,7 +877,8 @@ namespace TDV
 			engine.setFrequency(freqInterval());
 
 			throttle();
-			if (!isStallCondition() && !followsCockpit) { // a watched pilot's bank and roll come from their cockpit
+			if (!isStallCondition() && !followsCockpit)
+			{ // a watched pilot's bank and roll come from their cockpit
 				if (!isBankStallConditions())
 					bank();
 				roll();
@@ -886,7 +889,8 @@ namespace TDV
 				splitS();
 
 			//code below used to implement delay from speed brake recovery
-			if (isBraking) {
+			if (isBraking)
+			{
 				brakeTick++;
 				if (brakeTick == 3)
 					isBraking = false;
@@ -894,21 +898,26 @@ namespace TDV
 			if (!weapon.lockIndex.Equals("-"))
 				notifyLock();
 			levelStep();
-			if (isFalling) {
-				if (!isStallCondition()) { //if pulled out of stall
+			if (isFalling)
+			{
+				if (!isStallCondition())
+				{ //if pulled out of stall
 					isFalling = false;
 					// Only the player's own plane loads the stall alarm; other planes can stall too.
 					stopSound(fallAlarm);
 					fallRate = 0.0f;
-				} else //still stalling
+				}
+				else //still stalling
 					fall();
 			}
 			updateOpenPosition();
-			if (!isAI || autoPlayTarget) {
+			if (!isAI || autoPlayTarget)
+			{
 				updateListener();
 				playThrottleClick();
 				playCourseClick();
-				if (playAlarms) {
+				if (playAlarms)
+				{
 					soundLowFuelAlarm();
 					soundLowSpeedAlarm();
 					altitudeWarning();
@@ -936,18 +945,21 @@ namespace TDV
 				if (Options.mode == Options.Modes.training && !isAI)
 					acHistory.Clear();
 
-				if (!isAI && Options.isStrikeMission) {
+				if (!isAI && Options.isStrikeMission)
+				{
 					StrikeMission.tick(this);
 					strikeServiceTick();
 				}
-				if (Options.mode == Options.Modes.mission) {
+				if (Options.mode == Options.Modes.mission)
+				{
 					startFighterSwarm();
 					if (Mission.missionNumber > Mission.Stage.chopperFight
 						&& !Mission.isJuliusFight)
 						Mission.attackCounter += Common.intervalMS;
 					randomAttack();
 					landOnCarrier();
-					if (callingRefueler) {
+					if (callingRefueler)
+					{
 						announceRefueler();
 						refuelCommands();
 					} //if calling ref
@@ -979,17 +991,20 @@ namespace TDV
 				if (firstLaunch && z > minAltitude)
 					firstLaunch = false;
 			} //if not AI
-			else { //if AI
-				// Another player's afterburner is theirs to put out (followPilotsAfterburner).
+			else
+			{ //if AI
+			  // Another player's afterburner is theirs to put out (followPilotsAfterburner).
 				if (afterburnersActive && !isReceiver() && !conditionForAfterburners())
 					deactivateAfterburners();
 				tickGunWaitTimer();
 			}
 
-			if (isMissionFighter()) {
+			if (isMissionFighter())
+			{
 				if (cruiseFire != -1) //if -1,
 					cruiseFire += Common.intervalMS; //we've already fired.
-				fireCruiseMissile();
+				if (!isBomber) // StrikeMission fires theirs
+					fireCruiseMissile();
 			} //if mission fighter
 		}
 
@@ -997,7 +1012,8 @@ namespace TDV
 		{
 			lastOpenPosition = openPosition;
 			lastDirection = direction;
-			if (!isAI) {
+			if (!isAI)
+			{
 				DXInput.updateJSState();
 				if (!Options.isPaused)
 					executeStatusCommand();
@@ -1079,30 +1095,38 @@ namespace TDV
 				followPilotsCockpit();
 			System.Diagnostics.Trace.WriteLine("Got all buffered online data for " + name);
 			//If not AI, actions will be handled by processInput. This method will run on separate thread.
-			if (isAI) {
+			if (isAI)
+			{
 				//if this is an AI craft meant to be controlled by a player across the internet, dont' use local getActions.
-				if (Options.isPlayingOnline && !isBot() && !flownHere()) {
+				if (Options.isPlayingOnline && !isBot() && !flownHere())
+				{
 					if (lockTag != null)
 						actionsArray.Add(Action.registerLock);
 					//Firetag contains types of weapons to fire.
 					// Shots arrive in batches; fire enough of them each tick that a batch plays out in about the time the
 					// shooting took (FireReplay), rather than one a tick, which drew the gun sound out far too long.
 					receivedShots.Clear(); // any left from a tick that stopped early are out of date
-					if (fireTag != null) {
+					if (fireTag != null)
+					{
 						int now = shotPace.shotsThisTick(fireTag.Split(new char[] { '.' }, StringSplitOptions.RemoveEmptyEntries).Length, shotsArrived);
 						shotsArrived = false;
-						for (int shot = 0; shot < now && fireTag != null; shot++) {
+						for (int shot = 0; shot < now && fireTag != null; shot++)
+						{
 							receivedShots.Enqueue(getNextParameterToken(ref fireTag));
 							actionsArray.Add(Action.fireWeapon);
 						}
 					} //if fireTag != NULL
-				} else { //if not playing online, or is bot
+				}
+				else
+				{ //if not playing online, or is bot
 					getActions();
 					if (isAllied)
 						keepAllyClearOfGround();
 				}
 				iterateActions();
-			} else { //if not AI
+			}
+			else
+			{ //if not AI
 				iterateActions(); // clears the actions it played before the input thread may add new ones
 			} //if !AI
 		}
@@ -1112,28 +1136,34 @@ namespace TDV
 			resetActions();
 			//Exiting is handled by the spectator loop itself,
 			//but spectated objects are autotargeted so we get stareo sounds.
-			if (autoPlayTarget && Options.entryMode != 1 && DXInput.isFirstPress(Key.Escape)) {
+			if (autoPlayTarget && Options.entryMode != 1 && DXInput.isFirstPress(Key.Escape))
+			{
 				exitGame();
 				if (cause == Interaction.Cause.quitGame)
 					return;
 			} //if autoplay and pressed escape
-			if (Options.isPracticeRange && !autoPlayTarget) {
+			if (Options.isPracticeRange && !autoPlayTarget)
+			{
 				getPracticeTargetActions();
 				return;
 			}
-			if (this is Chopper chopper && chopper.isRealistic) { // ChopperCombat.cs
+			if (this is Chopper chopper && chopper.isRealistic)
+			{ // ChopperCombat.cs
 				if (maxThrottlePosition - throttlePosition > 1)
 					actionsArray.Add(Action.throttleUp); // for the engine's sound; the speed is wantedSpeed
 				if (chopper.flyAndAim())
 					actionsArray.Add(Action.fireWeapon);
 				return;
 			}
-			if (isAllied) { // an allied fighter in a strike mission (AircraftAlly.cs)
+			if (isAllied)
+			{ // an allied fighter in a strike mission (AircraftAlly.cs)
 				if (followSquadOrders())
 					return;
-			} else if (followStrikeOrder()) // a strike mission's patrol or fleeing aircraft (2026)
+			}
+			else if (followStrikeOrder()) // a strike mission's patrol or fleeing aircraft (2026)
 				return;
-			if (usesRealisticPilot()) {
+			if (usesRealisticPilot())
+			{
 				getRealisticActions();
 				return;
 			}
@@ -1145,7 +1175,8 @@ namespace TDV
 				actionsArray.Add(Action.throttleUp);
 			if (conditionForAfterburners())
 				actionsArray.Add(Action.activateAfterburners);
-			if (isInTurn && !inSplitS) {
+			if (isInTurn && !inSplitS)
+			{
 				if (Degrees.getShortestRotation(direction, currentStraightaway.direction)
 					== Degrees.Rotation.clockwise)
 					actionsArray.Add(Action.turnRight);
@@ -1154,9 +1185,12 @@ namespace TDV
 					actionsArray.Add(Action.turnLeft);
 			} //if in turn
 
-			if (!inSplitS) {
-				if (!isOnRunway) {
-					if (!breaking && !Options.isRacing && weapon.isValidLock()) {
+			if (!inSplitS)
+			{
+				if (!isOnRunway)
+				{
+					if (!breaking && !Options.isRacing && weapon.isValidLock())
+					{
 						int d = targetDegrees();
 						Degrees.Rotation r = Degrees.getShortestRotation(direction, d);
 						RelativePosition w = getPosition(weapon.getLockedTarget());
@@ -1165,10 +1199,13 @@ namespace TDV
 						// the original rules (no fighting below the 10,000 ft hard deck, no turning toward a target behind)
 						// left its choppers flying straight away from the player (forum report).
 						bool strikeChase = chasesAnywhere();
-						if (z > minAltitude || strikeChase) {
-							if (!w.isBehind || strikeChase) {
+						if (z > minAltitude || strikeChase)
+						{
+							if (!w.isBehind || strikeChase)
+							{
 								if (Degrees.getDifference(direction, d) > 45
-									&& Common.getRandom(100) <= reactionChance) {
+									&& Common.getRandom(100) <= reactionChance)
+								{
 									if (speed >= 600.0)
 										actionsArray.Add(Action.brake); //tighter turn
 									if (Degrees.getShortestRotation(direction, d) == Degrees.Rotation.counterClockwise)
@@ -1177,7 +1214,8 @@ namespace TDV
 										bankAngle = pilot.turnBank;
 								} //if bank condition
 								else if (Degrees.getDifference(direction, d) < 45
-													&& Common.getRandom(1, 100) <= reactionChance) {
+													&& Common.getRandom(1, 100) <= reactionChance)
+								{
 									if (r == Degrees.Rotation.clockwise)
 										actionsArray.Add(Action.turnRight);
 									else if (r == Degrees.Rotation.counterClockwise)
@@ -1190,7 +1228,8 @@ namespace TDV
 						} //if validlock
 						else if (Options.isRacing
 							&& weapon.isValidLock()
-												&& Degrees.getDifference(direction, targetDegrees()) <= 5) {
+												&& Degrees.getDifference(direction, targetDegrees()) <= 5)
+						{
 							if (Degrees.getShortestRotation(direction, targetDegrees()) == Degrees.Rotation.clockwise)
 								actionsArray.Add(Action.turnRight);
 							else if (Degrees.getShortestRotation(direction, targetDegrees()) == Degrees.Rotation.counterClockwise)
@@ -1208,14 +1247,17 @@ namespace TDV
 				//IE: no fighting below the hard deck.
 				//In mission mode, this restriction is lifted,
 				//mainly to prevent the player from flying low and avoiding fighters.
-				if (!Options.groundAttackRules) {
+				if (!Options.groundAttackRules)
+				{
 					if (z <= minAltitude + 2000.0
 						|| z > minAltitude && weapon.isValidLock()
 						&& weapon.getLockedTarget().z > minAltitude
 						&& weapon.getLockedTarget().z <= 50000.0
 						&& z < weapon.getLockedTarget().z)
 						actionsArray.Add(facingState == FacingState.inverted ? Action.descend : Action.ascend);
-				} else { //mission mode
+				}
+				else
+				{ //mission mode
 					if (weapon.isValidLock()
 						&& (weapon.getLockedTarget().z <= 50000.0 || this is JuliusAircraft)
 						//julius will follow player no matter at what height
@@ -1269,7 +1311,8 @@ namespace TDV
 			bool locked = lockedTicks > 0;
 			if (locked)
 				lockedTicks--;
-			if (evadeMs > 0) {
+			if (evadeMs > 0)
+			{
 				evadeMs -= Common.intervalMS;
 				if (evadeMs > 0 && !isOnRunway && !inSplitS)
 					return true;
@@ -1278,7 +1321,8 @@ namespace TDV
 				bankAngle = 0;
 				return false;
 			}
-			if (evadeRestMs > 0) {
+			if (evadeRestMs > 0)
+			{
 				evadeRestMs -= Common.intervalMS;
 				return false;
 			}
@@ -1357,7 +1401,8 @@ namespace TDV
 				actionsArray.Add(Action.throttleUp);
 			if (inSplitS)
 				pilotWantsAfterburner = false; // it is diving; the jet does the rest of the manoeuvre itself
-			else {
+			else
+			{
 				bool hasTarget = !isOnRunway && weapon.isValidLock();
 				ComputerPilot.Situation s = new ComputerPilot.Situation();
 				s.speed = speed;
@@ -1373,14 +1418,16 @@ namespace TDV
 				s.fuelFraction = getMaxFuelWeight() > 0f ? getFuelWeight() / getMaxFuelWeight() : 1f;
 				s.bank = bankAngle;
 				s.hasTarget = hasTarget;
-				if (hasTarget) {
+				if (hasTarget)
+				{
 					Projector target = weapon.getLockedTarget();
 					RelativePosition p = getPosition(target);
 					Degrees.Rotation r = Degrees.getShortestRotation(direction, p.degrees);
 					s.targetAltitude = target.z;
 					s.targetDistance = p.distance;
 					s.angleOff = p.degreesDifference;
-					if (spreadsOut(target)) {
+					if (spreadsOut(target))
+					{
 						// Coming in from its own side: steer for the point beside the pilot, not the pilot.
 						int aim = targetDegrees();
 						r = Degrees.getShortestRotation(direction, aim);
@@ -1396,24 +1443,28 @@ namespace TDV
 				ComputerPilot.Decision d = ComputerPilot.decide(s);
 				// A better pilot banks steeper in a turn after its target (a rookie shallower), within what its speed
 				// allows. Regulars bank as ComputerPilot says.
-				if (s.reacts && d.bank != 0 && !d.splitS && pilot.turnBank != 60 && s.stallSpeed > 0f) {
+				if (s.reacts && d.bank != 0 && !d.splitS && pilot.turnBank != 60 && s.stallSpeed > 0f)
+				{
 					int steeper = Math.Abs(d.bank) + (pilot.turnBank - 60);
 					int most = Math.Max(Math.Abs(d.bank), ComputerPilot.steepestBank(speed / s.stallSpeed));
 					d.bank = Math.Sign(d.bank) * Math.Clamp(steeper, Math.Min(30, Math.Abs(d.bank)), most);
 				}
 				// Breaking away from a player's lock: a hard turn one way, as steep as its speed allows. A pilot that is
 				// getting its speed back, or has chosen a split-S, carries on with that.
-				if (breaking && !d.splitS && s.stallSpeed > 0f && speed / s.stallSpeed >= ComputerPilot.RecoverMargin) {
+				if (breaking && !d.splitS && s.stallSpeed > 0f && speed / s.stallSpeed >= ComputerPilot.RecoverMargin)
+				{
 					int side = Math.Sign(evadeBank);
 					d.bank = side * Math.Min(PilotSkill.EvadeBank, ComputerPilot.steepestBank(speed / s.stallSpeed));
 					d.rudder = side;
 					d.brake = false;
 				}
 				pilotWantsAfterburner = d.afterburner;
-				if (!isOnRunway) {
+				if (!isOnRunway)
+				{
 					if (d.splitS)
 						actionsArray.Add(Action.splitS);
-					else {
+					else
+					{
 						bankAngle = d.bank;
 						if (d.brake)
 							actionsArray.Add(Action.brake);
@@ -1425,7 +1476,8 @@ namespace TDV
 					if (wantsToFire())
 						actionsArray.Add(Action.fireWeapon);
 				}
-				if (!d.splitS) {
+				if (!d.splitS)
+				{
 					if (d.climb > 0)
 						actionsArray.Add(facingState == FacingState.inverted ? Action.descend : Action.ascend);
 					else if (d.climb < 0)
@@ -1462,11 +1514,15 @@ namespace TDV
 				t = 1;
 			else if (!isRealisticFlight)
 				t = PracticeRange.throttleChange(engineSpeed);
-			else if (speed < realisticStallSpeed() * 1.5f) {
+			else if (speed < realisticStallSpeed() * 1.5f)
+			{
 				t = 1;
 				practiceEngineTarget = Math.Max(practiceEngineTarget, engineSpeed);
-			} else {
-				if (++practiceThrottleWait >= 10) {
+			}
+			else
+			{
+				if (++practiceThrottleWait >= 10)
+				{
 					practiceThrottleWait = 0;
 					practiceEngineTarget = Math.Clamp(practiceEngineTarget + 40f * PracticeRange.throttleChange(speed), 100f, 800f);
 				}
@@ -1479,7 +1535,8 @@ namespace TDV
 				actionsArray.Add(Action.throttleUp);
 			else if (t < 0)
 				actionsArray.Add(Action.throttleDown);
-			if (isInTurn && !inSplitS) {
+			if (isInTurn && !inSplitS)
+			{
 				Degrees.Rotation r = Degrees.getShortestRotation(direction, currentStraightaway.direction);
 				if (r == Degrees.Rotation.clockwise)
 					actionsArray.Add(Action.turnRight);
@@ -1505,17 +1562,22 @@ namespace TDV
 		private bool checkCommand(Action theAction, bool keyOnce)
 		{
 			lastCheckWasAxis = false;
-			if (DXInput.isJSEnabled()) {
+			if (DXInput.isJSEnabled())
+			{
 				long[] jsAssignment = KeyMap.getKey(theAction, true);
-				if (jsAssignment != null) {
-					if (jsAssignment[1] == -1) {
-						if (JSCheck(theAction)) {
+				if (jsAssignment != null)
+				{
+					if (jsAssignment[1] == -1)
+					{
+						if (JSCheck(theAction))
+						{
 							lastCheckWasAxis = true;
 							return true;
 						}
 						// These keys work with a stick too. The throttle lever, if there is one, is read in throttle(), so
 						// without this nothing at all lowered the throttle on a stick that has none.
-						if (theAction != Action.throttleDown && theAction != Action.decreaseMusicVolume && theAction != Action.increaseMusicVolume) {
+						if (theAction != Action.throttleDown && theAction != Action.decreaseMusicVolume && theAction != Action.increaseMusicVolume)
+						{
 							lastCheckWasAxis = true;
 							return false;
 						}
@@ -1523,9 +1585,11 @@ namespace TDV
 
 					// The readout button is only held, never an action of its own. While it is held, the buttons give
 					// readouts instead of doing their usual jobs; readouts only answer while it is held.
-					if (jsAssignment[1] == -1 || !KeyMap.buttonActiveNow(theAction)) {
+					if (jsAssignment[1] == -1 || !KeyMap.buttonActiveNow(theAction))
+					{
 						// fall through to the keyboard
-					} else if (keyOnce && DXInput.isFirstPressJSB((int)jsAssignment[1]))
+					}
+					else if (keyOnce && DXInput.isFirstPressJSB((int)jsAssignment[1]))
 						return true;
 					//a joystick action has been registered,
 					//so don't process keyboard.
@@ -1537,20 +1601,26 @@ namespace TDV
 			long[] assignment = KeyMap.getKey(theAction);
 			if (assignment == null)
 				return false;
-			if (keyOnce) {
+			if (keyOnce)
+			{
 				if ((assignment[0] == -1
 					? !KeyMap.isOtherModifierHeld(assignment[1], theAction)
 					: KeyMap.isModifierDown((Key)assignment[0])
 					) && DXInput.isFirstPress((Key)(assignment[1]), false))
 					return true; //key once
-			} else { //if not keyOnce
-				if (assignment[0] == -1) {
+			}
+			else
+			{ //if not keyOnce
+				if (assignment[0] == -1)
+				{
 					// Don't fire if another action uses this key with a modifier that is held,
 					// since that other action is the one being asked for (Shift+F6 rather than F6).
 					if (DXInput.isKeyHeldDown((Key)assignment[1], false)
 						&& !KeyMap.isOtherModifierHeld(assignment[1], theAction))
 						return true;
-				} else { //if modifier defined
+				}
+				else
+				{ //if modifier defined
 					if (KeyMap.isModifierDown((Key)assignment[0])
 						&& DXInput.isKeyHeldDown((Key)assignment[1], false))
 						return true; //if both key and modifier held
@@ -1559,16 +1629,10 @@ namespace TDV
 			return false;
 		}
 
-		//Check keys with canRepeat set to true.
-		//eg. this key can be rapidfired
-		private bool checkCommand(Action theAction)
-		{
-			return check(theAction, false);
-		}
-
 		private bool check(Action theAction, bool keyOnce)
 		{
-			if (checkCommand(theAction, keyOnce)) {
+			if (checkCommand(theAction, keyOnce))
+			{
 				actionsArray.Add(theAction);
 				// Stick, trigger and hat movements aren't key presses, so key help leaves them out.
 				if (!lastCheckWasAxis && theAction != Action.keyHelp && theAction != Action.repeatAnnouncement)
@@ -1589,9 +1653,11 @@ namespace TDV
 		{
 			long[] k = KeyMap.getKey(a);
 			String keys = k == null ? null : KeyHelp.assignmentName(k[0], k[1]);
-			if (DXInput.isJSEnabled()) {
+			if (DXInput.isJSEnabled())
+			{
 				long[] js = KeyMap.getKey(a, true);
-				if (js != null && js[1] >= 0) {
+				if (js != null && js[1] >= 0)
+				{
 					String button = DXInput.getJSButtonName((int)js[1]);
 					keys = keys == null ? button : keys + " or " + button;
 				}
@@ -1602,7 +1668,8 @@ namespace TDV
 		/// <summary>Says what the last few keys pressed do (the key help key, H by default).</summary>
 		private static void speakKeyHelp()
 		{
-			using (AnnouncementLog.quiet()) {
+			using (AnnouncementLog.quiet())
+			{
 				SapiSpeech.purge();
 				SapiSpeech.speak(KeyHelp.describe());
 			}
@@ -1616,16 +1683,21 @@ namespace TDV
 			int position;
 			bool reachedOldest;
 			AnnouncementLog.Entry e = AnnouncementLog.stepBack(Environment.TickCount64, out position, out reachedOldest);
-			using (AnnouncementLog.quiet()) {
-				if (e == null) {
+			using (AnnouncementLog.quiet())
+			{
+				if (e == null)
+				{
 					SapiSpeech.purge();
 					SapiSpeech.speak(reachedOldest ? "No older announcements. Press again to start from the newest." : "Nothing has been announced yet this flight.");
 					return;
 				}
-				if (e.Text != null) {
+				if (e.Text != null)
+				{
 					SapiSpeech.purge();
 					SapiSpeech.speak(e.Text);
-				} else {
+				}
+				else
+				{
 					AnnouncementLog.markReplaying(e.Files);
 					SelfVoice.NLS(e.Files, true, true, true);
 				}
@@ -1648,7 +1720,8 @@ namespace TDV
 			if ((inSplitS || inBarrelRoll) && (theAction == Action.bankRight || theAction == Action.level
 				|| theAction == Action.ascend || theAction == Action.descend))
 				return false;
-			switch (theAction) {
+			switch (theAction)
+			{
 				case Action.bankRight: //No need to do bank left, will perform same function
 					bankAngle = StickBank.bankAngle(DXInput.JSXAxis()); // 8 degree steps to 80, full stick rolls
 					break;
@@ -1708,7 +1781,8 @@ namespace TDV
 		////The following methods are invoked when an action is performed.
 		private void ascend(bool transferred)
 		{
-			if (!transferred && facingState == FacingState.inverted) {
+			if (!transferred && facingState == FacingState.inverted)
+			{
 				descend(true);
 				return;
 			}
@@ -1717,7 +1791,8 @@ namespace TDV
 				return; //z is updated through Client.completeBuild()
 			if (isOnRunway)
 				return;
-			if (isAI) {
+			if (isAI)
+			{
 				float step = aiAscendStep();
 				z += step;
 				if (weapon.isValidLock()
@@ -1731,11 +1806,13 @@ namespace TDV
 					levelOut();
 				return;
 			}
-			if (!DXInput.isJSEnabled()) {
+			if (!DXInput.isJSEnabled())
+			{
 				increaseNoseAngle();
 				if (virtualNoseAngle == 0)
 					levelOut();
-			} else
+			}
+			else
 				setNoseFromJoystick();
 		}
 
@@ -1771,13 +1848,15 @@ namespace TDV
 
 		private void descend(bool transferred)
 		{
-			if (!transferred && facingState == FacingState.inverted) {
+			if (!transferred && facingState == FacingState.inverted)
+			{
 				ascend(true);
 				return;
 			}
 			if (isOnRunway)
 				return;
-			if (isAI) {
+			if (isAI)
+			{
 				float step = aiClimbStep();
 				z -= step;
 				if (weapon.isValidLock()
@@ -1790,11 +1869,13 @@ namespace TDV
 					levelOut();
 				return;
 			}
-			if (!DXInput.isJSEnabled()) {
+			if (!DXInput.isJSEnabled())
+			{
 				decreaseNoseAngle();
 				if (virtualNoseAngle == 0)
 					levelOut();
-			} else
+			}
+			else
 				setNoseFromJoystick();
 		}
 
@@ -1825,6 +1906,8 @@ namespace TDV
 			System.Diagnostics.Trace.WriteLine("IsAI is " + isAI + " for " + name);
 			if (!isAI)
 				jetRumble.setVolume(0.5f);
+			if (m_jet.RumbleSemitones != 0f)
+				jetRumble.setFrequency(m_jet.RumbleSemitones);
 			System.Diagnostics.Trace.WriteLine("Passed set jetRumble volume for " + name);
 			origEngineFreq = engine.getFrequency();
 			System.Diagnostics.Trace.WriteLine("Passed set engine frequency for " + name);
@@ -1834,7 +1917,8 @@ namespace TDV
 				landingGearOut = loadSound(soundPath + "l2.wav");
 
 
-			if (!isAI || autoPlayTarget) {
+			if (!isAI || autoPlayTarget)
+			{
 				throttleClickSound = loadSound(soundPath + "thrpos.wav");
 				origThrottleClickFreq = throttleClickSound.getFrequency();
 				courseClickSound = DSound.LoadSound(soundPath + "coupos.wav");
@@ -1866,7 +1950,8 @@ namespace TDV
 					targetSolutionSound3 = loadSound(soundPath + "alarm7.wav");
 				if (altitudeWarningAlarm == null)
 					altitudeWarningAlarm = loadSound(soundPath + "alarm1.wav");
-				if (turnSignal == null) {
+				if (turnSignal == null)
+				{
 					turnSignal = DSound.LoadSound(soundPath + "alarm3.wav");
 					turnSignal.setVolume(TurnSignalVolume);
 				}
@@ -1883,27 +1968,38 @@ namespace TDV
 		/// </summary>
 		private void moveToNextStraightaway()
 		{
-			if (currentTrack.isEnd(currentStraightaway)) {
-				if (Options.mode == Options.Modes.onlineRace) {
+			if (currentTrack.isEnd(currentStraightaway))
+			{
+				if (Options.mode == Options.Modes.onlineRace)
+				{
 					// Online, the server decides who finished and in what order (see Client, cmd_raceFinished).
 					// The jet flies on, and laps don't move it back to the start, so the server can follow it.
-					if (lap >= currentTrack.lapsToRace) {
+					if (lap >= currentTrack.lapsToRace)
+					{
 						raceComplete = true;
 						if (!isAI)
 							speak("Finish line! Waiting for the server to confirm your place.", SapiSpeech.SpeakFlag.interruptable);
-					} else {
+					}
+					else
+					{
 						lap += 1;
 						currentDistance = 0f;
 						currentStraightaway = currentTrack.getStraightaway(0);
 					}
-				} else if ((lap >= currentTrack.lapsToRace)) {
+				}
+				else if ((lap >= currentTrack.lapsToRace))
+				{
 					hit(0, Interaction.Cause.finishedRace);
-				} else {
+				}
+				else
+				{
 					////if laps < options.laps
 					resetAircraft();
 					lap += 1;
 				}
-			} else {
+			}
+			else
+			{
 				////if hasn't reached end of track
 				currentDistance = 0f;
 				////reset distance on straightaway
@@ -1930,7 +2026,8 @@ namespace TDV
 				&& speed < realisticStallSpeed() * 1.4f)
 				return;
 			if ((isOnRunway && speed >= 150.0)
-	|| isReceiver()) {
+	|| isReceiver())
+			{
 				isOnRunway = false;
 				if (!isAI)
 					virtualNoseAngle = 5;
@@ -1948,20 +2045,27 @@ namespace TDV
 		{
 			if (followsCockpit)
 				return; // the pilot's gear is part of their cockpit (showCockpit)
-			// The original game only let the gear move below 1,000 feet (down) or above it (up).
-			// Real jets have no height rule, only a speed limit for lowering the gear, so the gear
-			// now works at any height once off the runway. Realistic flight keeps the speed limit.
-			if (!isOnRunway) {
-				if (!isLandingGearRetracted) {
+						// The original game only let the gear move below 1,000 feet (down) or above it (up).
+						// Real jets have no height rule, only a speed limit for lowering the gear, so the gear
+						// now works at any height once off the runway. Realistic flight keeps the speed limit.
+			if (!isOnRunway)
+			{
+				if (!isLandingGearRetracted)
+				{
 					if (!isAI)
 						landingGearOut.stop();
 					playSound(landingGear, true, false);
 					isLandingGearRetracted = true;
-				} else {
-					if (isRealisticFlight && speed > GearSpeedLimit) {
+				}
+				else
+				{
+					if (isRealisticFlight && speed > GearSpeedLimit)
+					{
 						if (!isAI)
 							speakInCockpit($"Too fast to lower the gear. Slow below {LandingRules.knots(GearSpeedLimit)} knots.", SapiSpeech.SpeakFlag.interruptable);
-					} else {
+					}
+					else
+					{
 						landingGear.stop();
 						playSound(landingGearOut, true, false);
 						isLandingGearRetracted = false;
@@ -1973,13 +2077,18 @@ namespace TDV
 		private void altitudeWarning()
 		{
 
-			if (!isOnRunway) {
-				if (z <= minAltitude || z > 50000.0) {
-					if (z <= minAltitude) {
-						if (!DSound.isPlaying(altitudeWarningAlarm)) {
+			if (!isOnRunway)
+			{
+				if (z <= minAltitude || z > 50000.0)
+				{
+					if (z <= minAltitude)
+					{
+						if (!DSound.isPlaying(altitudeWarningAlarm))
+						{
 							if (!Options.groundAttackRules
 										&& !firstLaunch
-								&& !requestedLand && !landingOnCarrier && !isElevating) {
+								&& !requestedLand && !landingOnCarrier && !isElevating)
+							{
 								if (ATCMessage != null)
 									ATCMessage.stopOgg();
 								ATCMessage = DSound.loadOgg(soundPath + "alarm1m.ogg");
@@ -1989,9 +2098,12 @@ namespace TDV
 					}
 
 					DSound.PlaySound(altitudeWarningAlarm, false, true);
-				} else {
+				}
+				else
+				{
 					////if z>minAltitude
-					if (DSound.isPlaying(altitudeWarningAlarm)) {
+					if (DSound.isPlaying(altitudeWarningAlarm))
+					{
 						stopSound(altitudeWarningAlarm);
 					}
 					////if alarm.status.looping
@@ -2007,7 +2119,8 @@ namespace TDV
 
 		private void updateTurnSignal()
 		{
-			if (!isInTurn) {
+			if (!isInTurn)
+			{
 				if (DSound.isPlaying(turnSignal))
 					stopSound(turnSignal);
 				return;
@@ -2024,7 +2137,7 @@ namespace TDV
 		}
 		private void updateListener()
 		{
-			DSound.setOrientation(velocity.X, 0f,velocity.Y, 0f, (facingState == FacingState.upright)? 1f:-1f, 0f);
+			DSound.setOrientation(velocity.X, 0f, velocity.Y, 0f, (facingState == FacingState.upright) ? 1f : -1f, 0f);
 			if (pov == PointOfView.interior)
 				DSound.SetCoordinates(this.x, this.z, this.y);
 			else
@@ -2062,7 +2175,8 @@ namespace TDV
 		public int CompareTo(object obj)
 		{
 			Aircraft otherVehicle = (Aircraft)obj;
-			if (!Interaction.isGameFinished()) {
+			if (!Interaction.isGameFinished())
+			{
 				if (totalDistance < otherVehicle.totalDistance)
 					return (-1);
 				else if (totalDistance > otherVehicle.totalDistance)
@@ -2079,11 +2193,13 @@ namespace TDV
 
 		public short getRank()
 		{
-			lock (Interaction.theArray) {
+			lock (Interaction.theArray)
+			{
 				Aircraft[] theArray = new
 					Aircraft[Interaction.length - Interaction.numberOfNonlisted];
 				int i = 0;
-				foreach (String s in Interaction.getAllIDs()) {
+				foreach (String s in Interaction.getAllIDs())
+				{
 					if (Interaction.objectAt(s).unlisted || !(Interaction.objectAt(s) is Aircraft))
 						continue;
 					theArray[i++] = (Aircraft)Interaction.objectAt(s);
@@ -2091,7 +2207,8 @@ namespace TDV
 				Array.Sort(theArray);
 				short rank = 0;
 				int index = i - 1;
-				while (index >= 0) {
+				while (index >= 0)
+				{
 					rank++;
 					if (theArray[index].Equals(this))
 						return (rank);
@@ -2111,24 +2228,33 @@ namespace TDV
 			int minutes = (int)Math.Floor((float)seconds / 60);
 			seconds -= minutes * 60;
 			string msgstr = "";
-			if ((minutes != 0)) {
-				if ((minutes == 1)) {
+			if ((minutes != 0))
+			{
+				if ((minutes == 1))
+				{
 					msgstr = minutes + " minute";
-				} else {
+				}
+				else
+				{
 					msgstr = minutes + " minutes";
 				}
 			}
 
 			////tack on seconds
-			if ((seconds != 0)) {
-				if ((!msgstr.Equals(""))) {
+			if ((seconds != 0))
+			{
+				if ((!msgstr.Equals("")))
+				{
 					////if we have minutes,
 					////add "and"
 					msgstr += " and ";
 				}
-				if ((seconds == 1)) {
+				if ((seconds == 1))
+				{
 					msgstr += seconds + " second";
-				} else {
+				}
+				else
+				{
 					msgstr += seconds + " seconds";
 				}
 			}
@@ -2141,7 +2267,8 @@ namespace TDV
 		{
 			//If lockTag is not null, we've received a lock command from the server,
 			//so just lock the object in question and return since we know what object to lock already.
-			if (lockTag != null) {
+			if (lockTag != null)
+			{
 				String told = getNextParameterToken(ref lockTag);
 				if (isStrikeCraft)
 					lockAsTold(told);
@@ -2156,7 +2283,8 @@ namespace TDV
 				return false;
 			if (isAllied)
 				return true; // its orders pick its target (followSquadOrders)
-			if (isInherited() || isMissionFighter()) {
+			if (isInherited() || isMissionFighter())
+			{
 				base.registerLock();
 				return true;
 			}
@@ -2173,25 +2301,30 @@ namespace TDV
 
 			//if there's nothing in range, or the thing in range is not supposed to be locked onto then just return.
 			if (vArray == null || vArray.Count == 0
-			|| (vArray.Count == 1 && !vArray[0].showInList)) {
+			|| (vArray.Count == 1 && !vArray[0].showInList))
+			{
 				if (!isAI && LockFilters.filterWords(lockSide, lockKind, lockByPilots) != null)
 					speakInCockpit(nothingToLock(), SapiSpeech.SpeakFlag.interruptableButStop);
 				return false;
 			}
 
 			String id = null;
-			if (!isAI) {
+			if (!isAI)
+			{
 				// Every entry must be built for the voice that reads the menu. The island entry used
 				// the menu voice setting while the list is read with the status voice, so a player
 				// with screen reader menus and recorded status speech crashed scanning for the island.
 				Options.VoiceModes lockVoiceMode = (Options.isPlayingOnline) ? Options.VoiceModes.screenReader : Options.statusVoiceMode; // If we're playing online, we'll be using SAPI for output in the lock menu, always.
 				string[] strArray = new string[(Options.mode == Options.Modes.mission && !isAI) ? (vArray.Count + 1) : (vArray.Count)];
 				int i = 0;
-				for (i = 0; i < strArray.Length; i++) {
-					if (!isAI && Options.mode == Options.Modes.mission && i == strArray.Length - 1) {
+				for (i = 0; i < strArray.Length; i++)
+				{
+					if (!isAI && Options.mode == Options.Modes.mission && i == strArray.Length - 1)
+					{
 						if (isAboveIsland())
 							strArray[i] = Common.returnSvOrSr(() => "above.wav&i.wav", () => "Above Island", lockVoiceMode);
-						else {
+						else
+						{
 							Projector proj = Mission.island;
 							RelativePosition ispos = getPosition(proj);
 							strArray[i] = Common.returnSvOrSr(() => proj.name + ".wav&at.wav&" + ispos.clockMark + "o.wav&#" + Common.cultureNeutralRound(ispos.distance, 1) + "&mc.wav", () => $"Island at {ispos.clockMark} o'clock, {Common.cultureNeutralRound(ispos.distance, 1)} miles closure", lockVoiceMode);
@@ -2223,9 +2356,12 @@ namespace TDV
 				if (index == -1 || (Options.mode == Options.Modes.mission && index == strArray.Length - 1))
 					return false;
 				id = vArray[index].id;
-			} else { //if AI
+			}
+			else
+			{ //if AI
 				int selectedID = 0;
-				do {
+				do
+				{
 					id = vArray[selectedID = Common.getRandom(vArray.Count - 1)].id;
 				} while (!vArray[selectedID].showInList);
 			} //if  AI
@@ -2242,7 +2378,8 @@ namespace TDV
 		public override void hit(int decrementValue, Interaction.Cause cause)
 		{
 			//don't let the object die if this is racing mode.
-			if (Options.isRacing && cause == Interaction.Cause.destroyedByWeapon) {
+			if (Options.isRacing && cause == Interaction.Cause.destroyedByWeapon)
+			{
 				decelerate(decrementValue);
 				return;
 			}
@@ -2253,7 +2390,8 @@ namespace TDV
 			// In a death match where shot-down pilots come back, they come back instead of watching.
 			// In a co-op strike, a shot-down pilot stays in it to watch the rest of their flight (on servers that allow it).
 			if (Options.isPlayingOnline && !isAI && damage - decrementValue <= 0 && !Client.spectatorPending
-				&& !(Options.mode == Options.Modes.oneOnOne && OnlineRules.respawns)) {
+				&& !(Options.mode == Options.Modes.oneOnOne && OnlineRules.respawns))
+			{
 				if (StrikeMission.canWatchAfterDown)
 					StrikeMission.beginWatchingAfterDown();
 				else if (!StrikeMission.isWatchingAfterDown)
@@ -2269,9 +2407,12 @@ namespace TDV
 				TDV.Tutorial.TrainingCheckpoint.recordCrash(crashLesson(), TDV.Tutorial.TutorialSession.active);
 			//Even though RIOPlay checks for flags below, we put them here to decrease processing overhead. Otherwise, every object that inherits this class will
 			//go through the conditions below, and we don't want AI to check for these conditions since they don't play RIO anyway.
-			if (!isAI || autoPlayTarget) {
-				if (cause == Interaction.Cause.destroyedByWeapon) {
-					if (!RIOHealthWarned && getHealthPercent() <= 50) {
+			if (!isAI || autoPlayTarget)
+			{
+				if (cause == Interaction.Cause.destroyedByWeapon)
+				{
+					if (!RIOHealthWarned && getHealthPercent() <= 50)
+					{
 						//If fighting Julius, he will taunt player.
 						//Otherwise the RIO will tell player of health.
 						if (!Mission.isJuliusFight)
@@ -2279,7 +2420,8 @@ namespace TDV
 						else
 							Mission.darkBlaze.warnPlayer();
 						RIOHealthWarned = true;
-					} else if (getHealthPercent() > 50)//probably rose above 50% again
+					}
+					else if (getHealthPercent() > 50)//probably rose above 50% again
 						RIOHealthWarned = false;
 
 					//line below will only play if we're not warning for health,
@@ -2297,7 +2439,7 @@ namespace TDV
 				cause = Interaction.Cause.destroyedByClient;
 			//don't reaccount time of projector if landing
 			if (!requestedLand && !Options.isDemo)
-				totalTime = (long)Environment.TickCount - totalTime;
+				totalTime = Environment.TickCount - totalTime;
 			if (!isAI)
 				stopSAPI();
 			stopMessages();
@@ -2319,53 +2461,70 @@ namespace TDV
 				Mission.pointsWorth = 0; //otherwise player will earn match's total points by escaping out of landing.
 			if (cause == Interaction.Cause.quitGame)
 				Options.abortGame = true;
-			else if (cause == Interaction.Cause.demoExpired) {
+			else if (cause == Interaction.Cause.demoExpired)
+			{
 				Options.demoExpired = true;
 				playFinalOgg(DSound.SoundPath + "/demo.ogg");
-			} else if (cause == Interaction.Cause.finishedRace) {
-				if (!isAI) {
+			}
+			else if (cause == Interaction.Cause.finishedRace)
+			{
+				if (!isAI)
+				{
 					speak("You have completed the race with a time of " + getTimeElapsed(), SapiSpeech.SpeakFlag.interruptable);
 					if (Mission.isMission && Interaction.getRanks() == null)
 						Mission.racingScore += Mission.pointsWorth;
 				}
-			} else if (cause == Interaction.Cause.destroyedByClient
+			}
+			else if (cause == Interaction.Cause.destroyedByClient
 				 || cause == Interaction.Cause.engineDestroyed
-				 || cause == Interaction.Cause.destroyedByWeapon) {
-				if (isSender() && !isStrikeCraft) {
-					if (cause == Interaction.Cause.engineDestroyed) {
+				 || cause == Interaction.Cause.destroyedByWeapon)
+			{
+				if (isSender() && !isStrikeCraft)
+				{
+					if (cause == Interaction.Cause.engineDestroyed)
+					{
 						speak("Your engine exploded.");
 						sMessage = name + "'s engine exploded.";
 					}
 				} //if sender
-				// So that this sound doesn't get muted by playFinalOgg, we'll load it on the alwaysLoud device.
+				  // So that this sound doesn't get muted by playFinalOgg, we'll load it on the alwaysLoud device.
 				explodeSound = loadSound(soundPath + "d1.wav", false, true);
 				playSound(explodeSound, true, false);
 				watchForDeathSkip();
-				if (!isAI && crashReason != null) { // a crash on the carrier deck
+				if (!isAI && crashReason != null)
+				{ // a crash on the carrier deck
 					SapiSpeech.speak(crashReason, SapiSpeech.SpeakFlag.none);
 					crashReason = null;
 				}
-				if (!isAI) {
+				if (!isAI)
+				{
 					DXInput.startExplodeEffect();
 					terminateInput();
-					if (Options.mode == Options.Modes.mission) {
+					if (Options.mode == Options.Modes.mission)
+					{
 						Common.fadeMusic();
 						playFinalOgg(DSound.SoundPath + "/gm.ogg");
 					}
 				} //if !AI
-			} else if (cause == Interaction.Cause.destroyedByImpact
-				|| cause == Interaction.Cause.stalled) {
+			}
+			else if (cause == Interaction.Cause.destroyedByImpact
+				|| cause == Interaction.Cause.stalled)
+			{
 				if (!isAI)
 					terminateInput();
-				if (isSender() && !isStrikeCraft) {
+				if (isSender() && !isStrikeCraft)
+				{
 					speak("You made a pilot error");
 					sMessage = name + " made a pilot error";
 				}
 				if (!isAI
-					&& Options.mode == Options.Modes.mission && isAboveOcean()) {
+					&& Options.mode == Options.Modes.mission && isAboveOcean())
+				{
 					Common.fadeMusic();
 					playFinalOgg(DSound.SoundPath + "/d5.ogg");
-				} else { //If not above ocean
+				}
+				else
+				{ //If not above ocean
 					destroyed = loadSound(soundPath + "d2.wav");
 					playSound(destroyed, true, false);
 					watchForDeathSkip();
@@ -2375,7 +2534,8 @@ namespace TDV
 					if (!isAI)
 						while (DSound.isPlaying(destroyed) && !skippingDeath())
 							Thread.Sleep(10);
-					if (!isAI && crashReason != null) {
+					if (!isAI && crashReason != null)
+					{
 						SapiSpeech.speak(crashReason, SapiSpeech.SpeakFlag.none);
 						crashReason = null;
 					}
@@ -2384,16 +2544,20 @@ namespace TDV
 
 				//Water crash has own scene.
 				if (!isAI
-					&& Options.mode == Options.Modes.mission && !isAboveOcean()) {
+					&& Options.mode == Options.Modes.mission && !isAboveOcean())
+				{
 					Common.fadeMusic();
 					playFinalOgg(DSound.SoundPath + "/gm.ogg");
 				}
 				if (Options.mode == Options.Modes.training && !isAI)
 					doTraining();
-			} else if (cause == Interaction.Cause.successfulLanding) {
+			}
+			else if (cause == Interaction.Cause.successfulLanding)
+			{
 				isOnRunway = true;
 				playSound(enginesLand, true, false);
-				if (Mission.isMission) {
+				if (Mission.isMission)
+				{
 					if (Options.mode == Options.Modes.racing)
 						Mission.racingScore += 3;
 					else if (Options.mode == Options.Modes.deathMatch)
@@ -2403,25 +2567,30 @@ namespace TDV
 					Thread.Sleep(5);
 				if (Options.mode == Options.Modes.training && !isAI)
 					doTraining();
-			} else if (cause == Interaction.Cause.selfDestructed) {
+			}
+			else if (cause == Interaction.Cause.selfDestructed)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				playFinalOgg(DSound.SoundPath + "/sd2.ogg");
 			} //else if
-			if (isSender()) {
+			if (isSender())
+			{
 				sendFinalObjectUpdate();
-				if (!sMessage.Equals("")) {
+				if (!sMessage.Equals(""))
+				{
 					Client.sendCommand(CSCommon.cmd_serverMessage, sMessage);
 					//destroyed is already sent by projector through weapons.eventHit
 				}
 			}
-			if (!blockKill()) {
+			if (!blockKill())
+			{
 				// Also for a plane that landed (after its landing sound), finished or lost a race, or quit: it stays
 				// where it stopped until the game is over, and its engine used to loop there the whole time.
 				silenceLoops();
 				requestedLand = false;
 				isRequestedTerminated = true;
-				Interaction.kill((Projector)this);
+				Interaction.kill(this);
 			}
 		}
 
@@ -2446,7 +2615,8 @@ namespace TDV
 			 * strafing works.
 			 * This is a similar case.
 			 * */
-			if (isStrikeCraft && isReceiver()) {
+			if (isStrikeCraft && isReceiver())
+			{
 				fireAsTold();
 				return null;
 			}
@@ -2456,7 +2626,8 @@ namespace TDV
 			 * Julius and the choppers will only fire if
 			 * they are in perfect alignment with the player.
 			 * */
-			if (weapon.weaponIndex == WeaponTypes.laserCannonSystem || (isInherited() && !isAllied)) {
+			if (weapon.weaponIndex == WeaponTypes.laserCannonSystem || (isInherited() && !isAllied))
+			{
 				System.Diagnostics.Trace.WriteLineIf(this is JuliusAircraft, String.Format("Firing range: {0}, validLock {1}", weapon.inFiringRange(), weapon.isValidLock()));
 				if (!weapon.inFiringRange())
 					return null;
@@ -2466,8 +2637,10 @@ namespace TDV
 				//so don't let fire at nonexistent target
 
 				RelativePosition p = getPosition(weapon.getLockedTarget());
-				if (p.degreesDifference <= 5) {
-					if (p.isAhead) {
+				if (p.degreesDifference <= 5)
+				{
+					if (p.isAhead)
+					{
 						if (this is Chopper
 							&& (fireTimeStamp += Common.intervalMS) / 1000 < pilot.chopperMissileSeconds
 							&& weapon.weaponIndex == WeaponTypes.explosiveMissile)
@@ -2480,7 +2653,8 @@ namespace TDV
 				return weaponID;
 			} //if lts or inherited
 
-			if (weapon.weaponIndex != WeaponTypes.cruiseMissile) {
+			if (weapon.weaponIndex != WeaponTypes.cruiseMissile)
+			{
 				//only vertically align the weapon if
 				//we're in vertical range,
 				//else make it a free floating projectile
@@ -2498,16 +2672,20 @@ weapon.firingRange);
 				//But still allow the weapon to hit anything that blocks it.
 
 				//Next, make sure the AI strafe!
-				if (!isReceiver()) {
+				if (!isReceiver())
+				{
 					if (isAI && weapon.weaponIndex == WeaponTypes.guns && gunFireCount == 0)
 						gunFireCount = 1;
-					else if (gunFireCount > 0 && ++gunFireCount >= maxGunFireCount) {
+					else if (gunFireCount > 0 && ++gunFireCount >= maxGunFireCount)
+					{
 						gunFireCount = 0;
 						gunWaitTime = 1;
 					} //If gun fire time is over && strafing
 				} //if !online
 				return weaponID;
-			} else { //if cruise selected,
+			}
+			else
+			{ //if cruise selected,
 				if (weapon.cruiseMissileReady())
 					return weapon.use(weapon.weaponIndex, weapon.lCSTarget, weapon.firingRange);
 			} //if cruise selected
@@ -2525,7 +2703,7 @@ weapon.firingRange);
 		{
 			// Original: the throttle alone sets the pitch, up to 5 semitones at full afterburner (players asked to keep it).
 			float coef = 5 / base.maxSpeed; // one semitone per speed change, clamped at 5 semitones.
-			// A jet with an engine sound of its own plays it as it was made. The others pitch the shared sound up or down.
+											// A jet with an engine sound of its own plays it as it was made. The others pitch the shared sound up or down.
 			return coef * engineSpeed + (hasOwnEngineSound ? 0f : m_jet.EngineSemitones);
 		}
 
@@ -2544,13 +2722,17 @@ weapon.firingRange);
 			Jet j = m_jet;
 			engineSoundJet = j;
 			String own = soundPath + "e1-" + j.SoundName + ".wav";
-			if (System.IO.File.Exists(BPCSharedComponent.GameFiles.Find(own))) {
-				try {
+			if (System.IO.File.Exists(BPCSharedComponent.GameFiles.Find(own)))
+			{
+				try
+				{
 					ExtendedAudioBuffer s = loadSound(own);
 					hasOwnEngineSound = true;
 					engineSoundFile = own;
 					return s;
-				} catch (Exception e) {
+				}
+				catch (Exception e)
+				{
 					// Players can put their own files here, so a bad one must not end the game.
 					System.Diagnostics.Trace.WriteLine("Couldn't load " + own + ": " + e.Message);
 				}
@@ -2572,7 +2754,8 @@ weapon.firingRange);
 			ExtendedAudioBuffer old = engine;
 			ExtendedAudioBuffer replacement = loadEngineSound();
 			replacement.setFrequency(freqInterval());
-			if (engineSoundFile == oldFile) { // both types share e1.wav: only the pitch differs
+			if (engineSoundFile == oldFile)
+			{ // both types share e1.wav: only the pitch differs
 				DSound.unloadSound(ref replacement);
 				old.setFrequency(freqInterval());
 				return;
@@ -2587,8 +2770,10 @@ weapon.firingRange);
 
 		private void level()
 		{
-			if (!isAI) {
-				if (DXInput.isJSEnabled()) {
+			if (!isAI)
+			{
+				if (DXInput.isJSEnabled())
+				{
 					if ((virtualNoseAngle != 0)
 						&& (!isElevating) //don't level if autoelevating
 						&& !inSplitS && !inBarrelRoll) // one that began in this same tick flies itself
@@ -2660,7 +2845,8 @@ weapon.firingRange);
 		/// <summary>One tick of leveling: Home drops the bank at once, then the nose comes back a degree a tick.</summary>
 		private void levelStep()
 		{
-			if (isLeveling) {
+			if (isLeveling)
+			{
 				if (bankAngle != 0 && !levelingNoseOnly)
 					bankAngle = 0;
 				if (virtualNoseAngle < 0)
@@ -2753,17 +2939,21 @@ weapon.firingRange);
 			SapiSpeech.purge();
 			if (readForSpectator(s, flag))
 				return true;
-			switch (s) {
+			switch (s)
+			{
 				case Status.missionObjective:
-					if (Options.isStrikeMission) {
+					if (Options.isStrikeMission)
+					{
 						SapiSpeech.speak(StrikeMission.statusText(this), flag);
 						return true;
 					}
-					if (Options.isPlayingOnline && Options.mode == Options.Modes.oneOnOne && Client.serverHasScoring) {
+					if (Options.isPlayingOnline && Options.mode == Options.Modes.oneOnOne && Client.serverHasScoring)
+					{
 						SapiSpeech.speak(OnlineRules.statusText(), flag);
 						return true;
 					}
-					if (Options.mode == Options.Modes.mission && (int)Mission.missionNumber > 0) {
+					if (Options.mode == Options.Modes.mission && (int)Mission.missionNumber > 0)
+					{
 						Common.playUntilKeyPress(DSound.SoundPath + "/o" + ((int)Mission.missionNumber - 1) + ".ogg");
 						return true;
 					}
@@ -2779,10 +2969,10 @@ weapon.firingRange);
 					return true;
 				case Status.turnRate:
 					int rt = (int)Math.Floor(getRateOfTurn());
-					Common.executeSvOrSr(() => SelfVoice.NLS("#" + rt + "&" + (rt == 1 ? "dps.wav" : "dsps.wav"), true, true), () => SapiSpeech.speak($"{rt} degree{(rt == 1 ? "":"s")} per second", flag), Options.statusVoiceMode);
+					Common.executeSvOrSr(() => SelfVoice.NLS("#" + rt + "&" + (rt == 1 ? "dps.wav" : "dsps.wav"), true, true), () => SapiSpeech.speak($"{rt} degree{(rt == 1 ? "" : "s")} per second", flag), Options.statusVoiceMode);
 					return true;
 				case Status.bankAngle:
-					Common.executeSvOrSr(() => SelfVoice.VoiceNumber(bankAngle, true), () => SapiSpeech.speak(""+bankAngle, flag), Options.statusVoiceMode);
+					Common.executeSvOrSr(() => SelfVoice.VoiceNumber(bankAngle, true), () => SapiSpeech.speak("" + bankAngle, flag), Options.statusVoiceMode);
 					return true;
 				case Status.altitudeRate:
 					int tr = (int)climbRate();
@@ -2795,10 +2985,12 @@ weapon.firingRange);
 					Common.executeSvOrSr(() => SelfVoice.NLS("#" + (int)m_fuelWeight + "&pof.wav", true, true), () => SapiSpeech.speak($"{(int)m_fuelWeight} pounds of fuel", flag), Options.statusVoiceMode);
 					return true;
 				case Status.targetIntegrity:
-					if (weapon.isValidLock() && !(weapon.getLockedTarget() is LandingBeacon)) {
+					if (weapon.isValidLock() && !(weapon.getLockedTarget() is LandingBeacon))
+					{
 						Common.executeSvOrSr(() => SelfVoice.NLS("#" + weapon.getLockedTarget().getHealthPercent() + "&p.wav", true, true), () => SapiSpeech.speak($"{weapon.getLockedTarget().getHealthPercent()} percent", flag), Options.statusVoiceMode);
 						return true;
-					} else
+					}
+					else
 						return false;
 				case Status.integrity:
 					Common.executeSvOrSr(() => SelfVoice.NLS("#" + getHealthPercent() + "&p.wav", true, true), () => SapiSpeech.speak($"{getHealthPercent()} percent", flag), Options.statusVoiceMode);
@@ -2808,9 +3000,9 @@ weapon.firingRange);
 					return true;
 				case Status.sector:
 					// Off the edge of the sector grid there's no sector to read, which used to say nothing at all.
-					String sectorName = Interaction.getSector((Projector)this, false);
-					Common.executeSvOrSr(() => SelfVoice.NLS(Interaction.getSector((Projector)this), true, true),
-						() => SapiSpeech.speak(sectorName.Length > 0 ? SectorMath.spoken(sectorName) : "Outside the map, " + Interaction.describeWayToMap((Projector)this), flag), Options.statusVoiceMode);
+					String sectorName = Interaction.getSector(this, false);
+					Common.executeSvOrSr(() => SelfVoice.NLS(Interaction.getSector(this), true, true),
+						() => SapiSpeech.speak(sectorName.Length > 0 ? SectorMath.spoken(sectorName) : "Outside the map, " + Interaction.describeWayToMap(this), flag), Options.statusVoiceMode);
 					return true;
 				case Status.refuelerCount:
 					Common.executeSvOrSr(() => SelfVoice.VoiceNumber(refuelerCallsLeft(), true), () => SapiSpeech.speak(StoryCalls.refuelerCallsLeftText(refuelerCallsLeft()), flag), Options.statusVoiceMode);
@@ -2830,7 +3022,7 @@ weapon.firingRange);
 						else
 							msgstr += "mis.wav";
 						SelfVoice.NLS(msgstr, true, true);
-					}, () => SapiSpeech.speak($"{ds} mile{((ds==1)?"":"s")}", flag), Options.statusVoiceMode);
+					}, () => SapiSpeech.speak($"{ds} mile{((ds == 1) ? "" : "s")}", flag), Options.statusVoiceMode);
 					return true;
 				case Status.altimeter:
 					String alt = Common.cultureNeutralRound(z, 1);
@@ -2842,10 +3034,12 @@ weapon.firingRange);
 					sayRelative = false;
 					return true;
 				case Status.rank:
-					if (Options.mode == Options.Modes.racing && cause != Interaction.Cause.sentForLanding) {
-						Common.executeSvOrSr(() => SelfVoice.NLS("yai.wav" + "&" + Common.convertToWordNumber(getRank()) + ".wav" + "&" + "pl.wav", true, true), () => SapiSpeech.speak($"{(isReceiver() ? "In" : "You are in")} {Common.convertToWordNumber(getRank()) } place", flag), Options.statusVoiceMode);
+					if (Options.mode == Options.Modes.racing && cause != Interaction.Cause.sentForLanding)
+					{
+						Common.executeSvOrSr(() => SelfVoice.NLS("yai.wav" + "&" + Common.convertToWordNumber(getRank()) + ".wav" + "&" + "pl.wav", true, true), () => SapiSpeech.speak($"{(isReceiver() ? "In" : "You are in")} {Common.convertToWordNumber(getRank())} place", flag), Options.statusVoiceMode);
 						return true;
-					} else
+					}
+					else
 						return false;
 				case Status.speedometer:
 					// The jet's true airspeed along its flight path, as a real airspeed indicator shows. This used to read only the
@@ -2864,14 +3058,16 @@ weapon.firingRange);
 				case Status.angleOfAttack:
 					Common.executeSvOrSr(() => SelfVoice.VoiceNumber(virtualNoseAngle, true), () => SapiSpeech.speak("" + virtualNoseAngle, flag), Options.statusVoiceMode);
 					return true;
-				case Status.nearestAlly: {
+				case Status.nearestAlly:
+					{
 						// As F1 says a locked target, without having to lock on to them (Dec 2026).
 						Projector ally = nearestAlly();
 						SapiSpeech.speak(ally == null ? "No allies in the air." : "Nearest ally: " + describeTarget(ally), flag);
 						return true;
 					}
 				case Status.target:
-					if (weapon.isValidLock()) {
+					if (weapon.isValidLock())
+					{
 						Projector lockedOn = weapon.getLockedTarget();
 						RelativePosition position = getPosition(lockedOn);
 						Common.executeSvOrSr(() =>
@@ -2899,7 +3095,8 @@ weapon.firingRange);
 				return;
 			// An interceptor needs no lock and no aiming, so its tone is for the cruise missile alone. This check used to come
 			// after the lock check, so the tone stopped when the jet that fired the missile was shot down (forum report, Dec 2026).
-			if (weapon.weaponIndex == WeaponTypes.missileInterceptor) {
+			if (weapon.weaponIndex == WeaponTypes.missileInterceptor)
+			{
 				stopSound(targetSolutionSound);
 				if (!isOnRunway && weapon.getInterceptorLock() != null)
 					playSound(targetSolutionSound3, false, true);
@@ -2908,7 +3105,8 @@ weapon.firingRange);
 				return;
 			}
 
-			if (!weapon.isValidLock() || isOnRunway) {
+			if (!weapon.isValidLock() || isOnRunway)
+			{
 				if (DSound.isPlaying(targetSolutionSound))
 					stopSound(targetSolutionSound);
 				if (DSound.isPlaying(targetSolutionSound3))
@@ -2916,19 +3114,24 @@ weapon.firingRange);
 				return;
 			}
 
-			if (weapon.weaponIndex == WeaponTypes.cruiseMissile) {
+			if (weapon.weaponIndex == WeaponTypes.cruiseMissile)
+			{
 				stopSound(targetSolutionSound);
-				if (weapon.cruiseMissileReady()) {
+				if (weapon.cruiseMissileReady())
+				{
 					playSound(targetSolutionSound3, false, true);
 					if (Options.mode == Options.Modes.training && currentStage == TrainingStages.solidToneOnFighter1)
 						completedTrainingStage = true;
-				} else //if toggled to cruise missile but the locked target isn't tagged or in range
+				}
+				else //if toggled to cruise missile but the locked target isn't tagged or in range
 					stopSound(targetSolutionSound3);
 				return;
 			} //if cruise missile
 
-			if (weapon.isValidLock()) {
-				if (!weapon.inFiringRange()) {
+			if (weapon.isValidLock())
+			{
+				if (!weapon.inFiringRange())
+				{
 					stopSound(targetSolutionSound);
 					stopSound(targetSolutionSound3);
 					return;
@@ -2936,17 +3139,23 @@ weapon.firingRange);
 
 				Projector t = weapon.getLockedTarget();
 				RelativePosition p = getPosition(t);
-				if (p.isAhead) {
-					if (p.degreesDifference > 5) {
+				if (p.isAhead)
+				{
+					if (p.degreesDifference > 5)
+					{
 						stopSound(targetSolutionSound3);
 						beepToward(p.degrees, p.degreesDifference);
-					} else { //if degree difference==0
+					}
+					else
+					{ //if degree difference==0
 						stopSound(targetSolutionSound);
 						playSound(targetSolutionSound3, false, true);
 						if (Options.mode == Options.Modes.training && currentStage == TrainingStages.solidToneOnFighter1)
 							completedTrainingStage = true;
 					} //if degrees difference=0
-				} else { //if ! ahead
+				}
+				else
+				{ //if ! ahead
 					stopSound(targetSolutionSound);
 					stopSound(targetSolutionSound3);
 				} //if ahead
@@ -2962,14 +3171,18 @@ weapon.firingRange);
 
 		private void soundLowSpeedAlarm()
 		{
-			if (isPartialStallCondition() && !isFalling) {
-				if (!firstLaunch && !DSound.isPlaying(lowSpeedAlarm)) {
+			if (isPartialStallCondition() && !isFalling)
+			{
+				if (!firstLaunch && !DSound.isPlaying(lowSpeedAlarm))
+				{
 					playRIO(soundPath + "alarm4m"
 						+ Common.getRandom(1, 2) + ".wav", false);
 				} //if lowspeed alarm not playing
 				if (!DSound.isPlaying(lowSpeedAlarm))
 					playSound(lowSpeedAlarm, false, true);
-			} else { // if not dangerously low
+			}
+			else
+			{ // if not dangerously low
 				stopSound(lowSpeedAlarm);
 			} //if gear retracted and below harddeck
 		}
@@ -2980,9 +3193,11 @@ weapon.firingRange);
 			// result straight to the altitude in feet, which made stalled jets fall at about three times real gravity.
 			fallRate -= FlightModel.Gravity * Common.interval;
 			z += fallRate * Common.interval;
-			if (!isAI) {
+			if (!isAI)
+			{
 				muteAlarms(false); //don't stop stall alarm!
-				if (!DSound.isPlaying(fallAlarm)) {
+				if (!DSound.isPlaying(fallAlarm))
+				{
 					playRIO(soundPath + "hc.wav");
 					playSound(fallAlarm, false, true);
 				} //if not looping
@@ -3031,7 +3246,8 @@ weapon.firingRange);
 		}
 		private void muteAlarms(bool stopStallAlarm)
 		{
-			if (isAI && !autoPlayTarget) {
+			if (isAI && !autoPlayTarget)
+			{
 				return;
 			}
 			if (!isFalling) stopSound(altitudeWarningAlarm);
@@ -3058,7 +3274,8 @@ weapon.firingRange);
 		{
 			Projector t = weapon.getLockedTarget();
 			// A strike mission's aircraft comes at a pilot from its own side until it is close (GroupTactics.spreadAim).
-			if (spreadsOut(t)) {
+			if (spreadsOut(t))
+			{
 				float[] aim = GroupTactics.spreadAim(x, y, t.x, t.y, strikeSlot, pilot.spreadMiles);
 				if (aim[0] != t.x || aim[1] != t.y)
 					return Degrees.GetDegreesBetween(x, y, aim[0], aim[1]);
@@ -3108,14 +3325,17 @@ weapon.firingRange);
 
 		protected override void performDeaths()
 		{
-			if (!isAI) {
-				if (selfDestructTime / 1000 / 60 >= 2) {
+			if (!isAI)
+			{
+				if (selfDestructTime / 1000 / 60 >= 2)
+				{
 					selfDestruct();
 					return;
 				}
 				if (tickDemoTimer())
 					return;
-				if (damageEngine()) {
+				if (damageEngine())
+				{
 					hit(damage, Interaction.Cause.engineDestroyed);
 					return;
 				}
@@ -3125,13 +3345,15 @@ weapon.firingRange);
 				return; // the game that flies it says when it's down
 
 			//If abortGame is true, don't die() since player has already hooked kill method and is waiting for end game.
-			if (isAI && !Options.abortGame && Interaction.playerFinishedRace()) {
+			if (isAI && !Options.abortGame && Interaction.playerFinishedRace())
+			{
 				hit(0, Interaction.Cause.lostRace);
 				System.Diagnostics.Trace.WriteLine("Race finished by player, " + name + " terminating.");
 				return;
 			}
 
-			if (z >= maxAltitude) {
+			if (z >= maxAltitude)
+			{
 				hit(damage, Interaction.Cause.engineDestroyed);
 				return;
 			}
@@ -3143,50 +3365,62 @@ weapon.firingRange);
 				return;
 
 			if (landingOnCarrier && !onDeck
-					&& !successfulLanding(true) && collidesWith(landingCarrier)) {
+					&& !successfulLanding(true) && collidesWith(landingCarrier))
+			{
 				explainCrash(false, true);
 				hit(damage, Interaction.Cause.destroyedByWeapon); //fireball explosion
 			}
 
-			if (z <= 0.0 && !isOnRunway) {
-				if (isFalling) {
+			if (z <= 0.0 && !isOnRunway)
+			{
+				if (isFalling)
+				{
 					isFalling = false;
 					explainCrash(true);
 					hit(damage, Interaction.Cause.stalled);
 					return;
 				}
 
-				if (successfulLanding(false)) {
-					if (!requestedLand) {
+				if (successfulLanding(false))
+				{
+					if (!requestedLand)
+					{
 						explainCrash(false);
 						hit(damage, Interaction.Cause.destroyedByImpact);
 						return;
 					}
 
 					if (Degrees.getDistanceBetween(x, y,
-						Mission.landingBeacon.x, Mission.landingBeacon.y) <= LandingRules.BeaconMiles) {
+						Mission.landingBeacon.x, Mission.landingBeacon.y) <= LandingRules.BeaconMiles)
+					{
 						isOnRunway = true;
 						hit(0, Interaction.Cause.successfulLanding);
-					} else { //if more than 5 miles from beacon
+					}
+					else
+					{ //if more than 5 miles from beacon
 						explainCrash(false);
 						hit(damage, Interaction.Cause.destroyedByImpact);
 					}
 				} //successful landing
-				else { //if doesn't even appear to be landing...
+				else
+				{ //if doesn't even appear to be landing...
 					explainCrash(false);
 					hit(damage, Interaction.Cause.destroyedByImpact);
 				}
 			} //if on ground.
 
-			if (isInTurn) {
+			if (isInTurn)
+			{
 				if (Degrees.getDifference(currentStraightaway.direction,
-					direction) <= minClearDeg) {
+					direction) <= minClearDeg)
+				{
 					isInTurn = false;
 					moveToNextStraightaway();
 				} //if cleared turn
 			}//if in turn
 
-			if (isReceiver()) {
+			if (isReceiver())
+			{
 				followPilotsEngine();
 				return;
 			}
@@ -3205,7 +3439,8 @@ weapon.firingRange);
 		private void followPilotsEngine()
 		{
 			bool off = throttlePosition < minThrottlePosition;
-			if (off && !enginesOff) {
+			if (off && !enginesOff)
+			{
 				muteEngines();
 				rpm = 0;
 			}
@@ -3214,9 +3449,11 @@ weapon.firingRange);
 
 		private void fadeEngines()
 		{
-			if (!isOnRunway) {
+			if (!isOnRunway)
+			{
 				float v = jetRumble.getVolume();
-				if (v < engineFadeInThreshold) {
+				if (v < engineFadeInThreshold)
+				{
 					jetRumble.setVolume(v + 0.01f);
 				}
 			}
@@ -3252,7 +3489,8 @@ weapon.firingRange);
 		/// </summary>
 		public void lockAlert()
 		{
-			if (isAI) {
+			if (isAI)
+			{
 				lockedTicks = 3; // a veteran or an ace may break away (breaksAway)
 				return;
 			}
@@ -3260,9 +3498,12 @@ weapon.firingRange);
 				return;
 			if (lockAlertSound == null)
 				return;
-			lock (lockAlertGuard) {
-				if (!DSound.isPlaying(lockAlertSound)) {
-					if (Common.getRandom(1, 100) < 5) {
+			lock (lockAlertGuard)
+			{
+				if (!DSound.isPlaying(lockAlertSound))
+				{
+					if (Common.getRandom(1, 100) < 5)
+					{
 						playRIO(soundPath + "danger1.wav", false);
 					}
 					lockedOnto = true;
@@ -3279,10 +3520,12 @@ weapon.firingRange);
 			if (followsCockpit)
 				return; // the pilot's game says when their alert stops (playPilotsWarnings)
 			lockedOnto = false;
-			if (isTerminated) {
+			if (isTerminated)
+			{
 				return;
 			}
-			lock (lockAlertGuard) {
+			lock (lockAlertGuard)
+			{
 				stopSound(lockAlertSound);
 			}
 		}
@@ -3294,23 +3537,29 @@ weapon.firingRange);
 		{
 			if (Options.mode == Options.Modes.training)
 				return;
-			if (weapon.isValidLock()) {
-				if (!(weapon.getLockedTarget() is Aircraft)) {
+			if (weapon.isValidLock())
+			{
+				if (!(weapon.getLockedTarget() is Aircraft))
+				{
 					return;
 				}
 				//no need to set lock alerts if the target
 				//isn't an aircraft the player
 				//can fly.
 
-				if (damage <= 0 || isTerminated) {
+				if (damage <= 0 || isTerminated)
+				{
 					((Aircraft)weapon.getLockedTarget()).stopLockAlert();
 					//fixes bug where if this craft was destroyed,
 					//lock alert alarm would not stop. This was because it's up to the locking craft to issue the alarm and to quiet it.
 					return;
 				}
-				if (getPosition(weapon.getLockedTarget()).isAhead && weapon.inFiringRange()) {
+				if (getPosition(weapon.getLockedTarget()).isAhead && weapon.inFiringRange())
+				{
 					((Aircraft)weapon.getLockedTarget()).lockAlert();
-				} else {
+				}
+				else
+				{
 					((Aircraft)weapon.getLockedTarget()).stopLockAlert();
 				}
 			}
@@ -3327,14 +3576,19 @@ weapon.firingRange);
 		private void followPilotsAfterburner()
 		{
 			bool lit = afterburnersActive && !enginesOff;
-			if (lit && !afterburnerHeard) {
+			if (lit && !afterburnerHeard)
+			{
 				stopSound(afEnd);
 				playSound(afStart, true, false); // the flame follows when it ends
-			} else if (!lit && afterburnerHeard) {
+			}
+			else if (!lit && afterburnerHeard)
+			{
 				stopSound(afStart);
 				stopSound(afFlame);
 				playSound(afEnd, true, false);
-			} else if (lit) { // keep it where the jet is
+			}
+			else if (lit)
+			{ // keep it where the jet is
 				if (DSound.isPlaying(afStart))
 					playSound(afStart, false, false);
 				else if (DSound.isPlaying(afFlame))
@@ -3345,7 +3599,8 @@ weapon.firingRange);
 
 		private void afterBurners()
 		{
-			if (isReceiver()) {
+			if (isReceiver())
+			{
 				followPilotsAfterburner();
 				return;
 			}
@@ -3353,13 +3608,17 @@ weapon.firingRange);
 				return;
 			if (!isAI)
 				DXInput.startAfterburnerEffect();
-			if (!enginesOff) {
-				if (DSound.isPlaying(afStart)) {
+			if (!enginesOff)
+			{
+				if (DSound.isPlaying(afStart))
+				{
 					// Shift it in 3d space.
 					playSound(afStart, false, false);
 				} //if afflame!looping
-				else {
-					if (DSound.isPlaying(afFlame)) {
+				else
+				{
+					if (DSound.isPlaying(afFlame))
+					{
 						playSound(afFlame, false, true); //shift it
 					}
 				}
@@ -3388,12 +3647,14 @@ weapon.firingRange);
 				return;
 			if (enginesOff)
 				return;
-			if (!m_jet.HasAfterburner) {
+			if (!m_jet.HasAfterburner)
+			{
 				if (!isAI)
 					speakInCockpit("The " + m_jet.Name + " has no afterburner.", SapiSpeech.SpeakFlag.interruptable);
 				return;
 			}
-			if (isReceiver()) {
+			if (isReceiver())
+			{
 				afterburnersActive = true; // followPilotsAfterburner plays it
 				return;
 			}
@@ -3415,7 +3676,8 @@ weapon.firingRange);
 
 		private void turnLeft(bool transfer)
 		{
-			if (!transfer && facingState == FacingState.inverted) {
+			if (!transfer && facingState == FacingState.inverted)
+			{
 				turnRight(true);
 				return;
 			}
@@ -3423,7 +3685,8 @@ weapon.firingRange);
 				stopSectorNav();
 			if (isAI)
 				turnLeft();
-			if (!isAI) {
+			if (!isAI)
+			{
 				int pDir = direction;
 				if (!DXInput.isJSEnabled())
 					turnLeft();
@@ -3437,7 +3700,8 @@ weapon.firingRange);
 		}
 		private void turnRight(bool transfer)
 		{
-			if (!transfer && facingState == FacingState.inverted) {
+			if (!transfer && facingState == FacingState.inverted)
+			{
 				turnLeft(true);
 				return;
 			}
@@ -3445,7 +3709,8 @@ weapon.firingRange);
 				stopSectorNav();
 			if (isAI)
 				turnRight();
-			if (!isAI) {
+			if (!isAI)
+			{
 				int pDir = direction;
 				if (!DXInput.isJSEnabled())
 					turnRight();
@@ -3493,14 +3758,17 @@ weapon.firingRange);
 		//based on the position of the throttle
 		private void throttle()
 		{
-			if (!enginesOff) {
+			if (!enginesOff)
+			{
 				// A stick with no throttle lever (neither a slider nor a Z axis) leaves the throttle to the keys.
-				if (!isAI && DXInput.isJSEnabled() && (DXInput.useSlider || DXInput.useZ)) {
+				if (!isAI && DXInput.isJSEnabled() && (DXInput.useSlider || DXInput.useZ))
+				{
 					int lever = DXInput.useSlider ? DXInput.JSSlider() : DXInput.JSZAxis();
 					// The lever sets the throttle when it moves. Until then the throttle keys work too: this used to copy the
 					// lever over the throttle every tick, so with a stick plugged in the keys did nothing at all, and pulling
 					// the throttle back to idle on the keyboard left the jet speeding up to wherever the lever sat.
-					if (lastThrottleLever == int.MinValue || Math.Abs(lever - lastThrottleLever) >= 2) {
+					if (lastThrottleLever == int.MinValue || Math.Abs(lever - lastThrottleLever) >= 2)
+					{
 						lastThrottleLever = lever;
 						throttlePosition = lever;
 					}
@@ -3512,11 +3780,14 @@ weapon.firingRange);
 
 				//if the burners are active, increase engine
 				//rpm to maximum rpm
-				if (afterburnersActive) {
+				if (afterburnersActive)
+				{
 					if (rpm < Projector.maxRPM)
 						rpm += 100; //increase engine sspeed
 									//which will increase airspeed
-				} else {
+				}
+				else
+				{
 					// Winding down: a real fighter's engines go from full power to idle in a few seconds. This used to drop
 					// 100 rpm a tick, so after the afterburners the engines took about 40 seconds to reach idle and gave full
 					// power for the first 20, and the jet kept speeding up for half a minute with the throttle at 0 percent.
@@ -3527,29 +3798,34 @@ weapon.firingRange);
 				}
 			} //if enginesOff            
 			matchSpeed = engineSpeed * m_jet.ClassicPower;
-			if (matchSpeed > maxSpeed) {
+			if (matchSpeed > maxSpeed)
+			{
 				matchSpeed = maxSpeed;
 			}
 			if (isAlliedChopper) // in a fight too, where the combat pilot opens the throttle all the way
 				matchSpeed = Math.Min(matchSpeed, ChopperTopSpeed);
 			if (this is Chopper chopper && chopper.isRealistic)
 				matchSpeed = chopper.wantedSpeed;
-			if (matchSpeed < 0) {
+			if (matchSpeed < 0)
+			{
 				matchSpeed = 0;
 			}
-			if (isRealisticFlight) {
+			if (isRealisticFlight)
+			{
 				realisticSpeedStep();
 				return;
 			}
 			afterburnerSeconds = 0f;
 			speedBrakeTicks = 0;
 
-			if (speed < matchSpeed) {
+			if (speed < matchSpeed)
+			{
 				accelerate();
 				if (speed > matchSpeed)
 					speed = matchSpeed;
 			}
-			if (speed > matchSpeed) {
+			if (speed > matchSpeed)
+			{
 				decelerate();
 				if (speed < matchSpeed)
 					speed = matchSpeed;
@@ -3563,20 +3839,25 @@ weapon.firingRange);
 
 		private void startSelfDestruct()
 		{
-			if (Options.mode == Options.Modes.mission) {
+			if (Options.mode == Options.Modes.mission)
+			{
 				bool uncharted = Interaction.getSector(this).Equals("sec.wav");
 				if ((uncharted && !weapon.isValidLock())
 					|| (uncharted && weapon.isValidLock()
-					&& getPosition(weapon.getLockedTarget()).distance >= 10.0)) {
-					if (selfDestructTime == 0) { //if first time
+					&& getPosition(weapon.getLockedTarget()).distance >= 10.0))
+				{
+					if (selfDestructTime == 0)
+					{ //if first time
 						if (ATCMessage != null)
 							ATCMessage.stopOgg();
 						ATCMessage = DSound.loadOgg(DSound.SoundPath + "/sd1.ogg");
 						ATCMessage.play();
 						selfDestructTime = 1; //start it
-					} else //already started, so just tick the timer
+					}
+					else //already started, so just tick the timer
 						selfDestructTime += Common.intervalMS;
-				} else //if not in uncharted
+				}
+				else //if not in uncharted
 					selfDestructTime = 0; //stop and reset timer
 
 				if (selfDestructTime >= 1
@@ -3603,9 +3884,12 @@ weapon.firingRange);
 
 		private void togglePointOfView()
 		{
-			if (pov == PointOfView.interior) {
+			if (pov == PointOfView.interior)
+			{
 				pov = PointOfView.exterior;
-			} else {
+			}
+			else
+			{
 				pov = PointOfView.interior;
 			}
 			DSound.unloadSound(ref pilotMessage);
@@ -3633,7 +3917,8 @@ weapon.firingRange);
 		private void playMissionObjective3()
 		{
 			missileWarnTime += Common.intervalMS;
-			if (missileWarnTime / 1000 >= 10) {
+			if (missileWarnTime / 1000 >= 10)
+			{
 				played3 = true;
 				missileWarnTime = 0; //In case another objective wants to use it.
 				Interaction.advanceToNextMission(this);
@@ -3649,7 +3934,8 @@ weapon.firingRange);
 
 		private void tickMissionCounter()
 		{
-			if (Options.mode == Options.Modes.mission && Mission.missionNumber == Mission.Stage.juliusRadioIntercept) {
+			if (Options.mode == Options.Modes.mission && Mission.missionNumber == Mission.Stage.juliusRadioIntercept)
+			{
 				if (missionCounter == -1)
 					missionCounter = Environment.TickCount;
 
@@ -3680,7 +3966,8 @@ weapon.firingRange);
 			Common.music.stopOgg();
 			Common.startMusic(DSound.SoundPath + "/ms5.ogg");
 			Interaction.stopAndMute(true, true);
-			while (!checkCommand(Action.pauseGame, true)) {
+			while (!checkCommand(Action.pauseGame, true))
+			{
 				DXInput.updateKeyboardState();
 				Thread.Sleep(100);
 			}
@@ -3696,13 +3983,16 @@ weapon.firingRange);
 				return false;
 			if (weapon.isValidLock())
 				return true;
-			if (Mission.isMission) {
-				if (Options.mode == Options.Modes.racing && Mission.racingScore >= Mission.passingRacingScore - 10 && Weapons.isValidLock(Mission.player)) {
+			if (Mission.isMission)
+			{
+				if (Options.mode == Options.Modes.racing && Mission.racingScore >= Mission.passingRacingScore - 10 && Weapons.isValidLock(Mission.player))
+				{
 					weapon.lockIndex = Mission.player.id;
 					return true;
 				}
 
-				if (Options.mode == Options.Modes.deathMatch && Mission.deathMatchScore >= Mission.passingDeathMatchScore - 10 && Weapons.isValidLock(Mission.player)) {
+				if (Options.mode == Options.Modes.deathMatch && Mission.deathMatchScore >= Mission.passingDeathMatchScore - 10 && Weapons.isValidLock(Mission.player))
+				{
 					weapon.lockIndex = Mission.player.id;
 					return true;
 				}
@@ -3720,8 +4010,10 @@ weapon.firingRange);
 			if (Options.verticalRangeAnnounceTime == 0 || virtualNoseAngle == 0)
 				return;
 			if (Environment.TickCount - speakVDTime
-				>= Options.verticalRangeAnnounceTime) {
-				if (sayRelative && weapon.isValidLock()) {
+				>= Options.verticalRangeAnnounceTime)
+			{
+				if (sayRelative && weapon.isValidLock())
+				{
 					RelativePosition r = getPosition(weapon.getLockedTarget());
 					String name = weapon.getLockedTarget().name;
 					float hd = r.vDistance;
@@ -3741,7 +4033,8 @@ weapon.firingRange);
 										  + w + ((Options.isPlayingOnline) ? "" : ("&" + name + ".wav")),
 					 true, true);
 				} //if validlock and saypos
-				else {
+				else
+				{
 					if (!SelfVoice.setPathTo("n", false))
 						return;
 					Common.executeSvOrSr(() =>
@@ -3772,7 +4065,8 @@ weapon.firingRange);
 			bool stick = DXInput.isJSEnabled();
 			bool moving = stick ? noseFollowsStick : ticksSinceNoseKey < AutoLevel.TicksBeforeEasing;
 			noseFollowsStick = false;
-			if (!Options.announceNoseAngle || isAI || isReceiver() || isOnRunway || inSplitS || inBarrelRoll || rollState != RollState.none) {
+			if (!Options.announceNoseAngle || isAI || isReceiver() || isOnRunway || inSplitS || inBarrelRoll || rollState != RollState.none)
+			{
 				noseCallout.skip(virtualNoseAngle);
 				return;
 			}
@@ -3834,7 +4128,8 @@ weapon.firingRange);
 		{
 			//If requestingSpectator is true, this means that this craft is requested by someone else to be watched,
 			// so in this case we shouldn't wait for termination.
-			if (!requestingSpectator) {
+			if (!requestingSpectator)
+			{
 				while (!readyToTerminate())
 					Thread.Sleep(10);
 			}
@@ -3860,8 +4155,10 @@ weapon.firingRange);
 				return;
 
 			if ((direction % 10 == 0)
-				|| (force)) {
-				if (sayRelative && weapon.isValidLock()) {
+				|| (force))
+			{
+				if (sayRelative && weapon.isValidLock())
+				{
 					if (!SelfVoice.setPathTo("n", false))
 						return;
 					SelfVoice.NLS(
@@ -3870,7 +4167,9 @@ weapon.firingRange);
 						).clockMark
 						+ "o.wav",
 						true, true);
-				} else {
+				}
+				else
+				{
 					if (!SelfVoice.setPathTo("n", false))
 						return;
 					SelfVoice.VoiceNumber(direction, true);
@@ -3916,9 +4215,11 @@ weapon.firingRange);
 				"Exit"
 			}, Options.menuVoiceMode);
 			int mIndex = 0;
-			while (!exitCode) {
+			while (!exitCode)
+			{
 				mIndex = Common.returnSvOrSr(() => Common.sVGenerateMenu("o_i.wav", options, mIndex), () => Common.GenerateMenu("Ok Orion, here are your options.", options, mIndex), Options.menuVoiceMode);
-				switch (mIndex) {
+				switch (mIndex)
+				{
 					case -1:
 						exitCode = true;
 						break;
@@ -3981,11 +4282,14 @@ weapon.firingRange);
 
 					case 4: // Toggle realistic flight
 						string realisticStatus;
-						if (Options.mode == Options.Modes.training && !Options.isPlayingOnline) {
+						if (Options.mode == Options.Modes.training && !Options.isPlayingOnline)
+						{
 							// In training this switches only this training flight; the saved setting is left alone.
 							Options.trainingRealisticFlight = !Options.trainingRealisticFlight;
 							realisticStatus = (Options.trainingRealisticFlight ? "Realistic" : "Classic") + " flight for this training.";
-						} else {
+						}
+						else
+						{
 							Options.realisticFlight = !Options.realisticFlight;
 							realisticStatus = "Realistic flight " + (Options.realisticFlight ? "on" : "off")
 								+ (Options.isPlayingOnline ? ". In online games the host's setting applies, so this takes effect in your offline games and the games you host." : "");
@@ -4034,14 +4338,17 @@ weapon.firingRange);
 		private void updateOpenPosition()
 		{
 			int cPercent = (int)((throttlePosition / (double)maxThrottlePosition) * 100);
-			if (cPercent >= 25 && cPercent < 100) {
+			if (cPercent >= 25 && cPercent < 100)
+			{
 				if (cPercent <= 50)
 					openPosition = OpenPositions.oneQuarter;
 				else if (cPercent <= 75)
 					openPosition = OpenPositions.oneHalf;
 				else if (cPercent < 100)
 					openPosition = OpenPositions.threeQuarters;
-			} else {
+			}
+			else
+			{
 				if (cPercent == 100)
 					openPosition = OpenPositions.full;
 				else
@@ -4051,7 +4358,8 @@ weapon.firingRange);
 
 		private void playThrottleClick()
 		{
-			if (lastOpenPosition!=openPosition) {
+			if (lastOpenPosition != openPosition)
+			{
 				float freq = (float)openPosition;
 				throttleClickSound.setFrequency(freq);
 				playSound(throttleClickSound, true, false);
@@ -4079,7 +4387,8 @@ weapon.firingRange);
 		//Will be called by player-initiated autoelevate action.
 		private void autoelevation()
 		{
-			if (isElevating) {
+			if (isElevating)
+			{
 				isElevating = false;
 				levelOut();
 				checkForAltitude = false;
@@ -4116,7 +4425,8 @@ weapon.firingRange);
 		{
 			if (!isElevating)
 				return;
-			if (!weapon.isValidLock()) {
+			if (!weapon.isValidLock())
+			{
 				isElevating = false;
 				checkForAltitude = false;
 				levelOut();
@@ -4126,7 +4436,8 @@ weapon.firingRange);
 			//this method has been run before.
 			//and the craft has ticked and moved.
 			//so check if it is close enough to align it.
-			if (checkForAltitude) {
+			if (checkForAltitude)
+			{
 				checkForAltitude = false;
 				if (elevationAltitude < 0.0
 					&& z < t.z) //craft just passed target.
@@ -4134,7 +4445,8 @@ weapon.firingRange);
 				if (elevationAltitude > 0.0
 					&& z > t.z) //craft just passed target.
 					z = t.z;
-				if (z == t.z) {
+				if (z == t.z)
+				{
 					isElevating = false;
 					levelOut();
 					return;
@@ -4147,17 +4459,20 @@ weapon.firingRange);
 
 		private void playWindSound()
 		{
-			if (speed >= 150.0) {
-				if (!DSound.isPlaying(windSound)) {
+			if (speed >= 150.0)
+			{
+				if (!DSound.isPlaying(windSound))
+				{
 					playSound(windSound, false, true);
 				} //if !looping
 				windSound.setFrequency(windFreqInterval());
-				float v = windThreshold + (float)speed * windVolumeIncrement; 
+				float v = windThreshold + (float)speed * windVolumeIncrement;
 				if (v > 1.0f)
 					v = 1.0f;
 				windSound.setVolume(v);
 			} //if speed>=150
-			else { //if speed <150
+			else
+			{ //if speed <150
 				stopSound(windSound);
 			}
 		}
@@ -4201,7 +4516,8 @@ weapon.firingRange);
 				return false;
 			if (isAI || isOnRunway)
 				return false;
-			if (isRealisticFlight) {
+			if (isRealisticFlight)
+			{
 				// Warn when close to the stall speed, or when the wing can't make enough lift to hold this bank level.
 				float lift = FlightModel.liftLimitG(speed, z, currentWeight(), !isLandingGearRetracted, airframe);
 				return speed < realisticStallSpeed() * 1.25f
@@ -4246,7 +4562,8 @@ weapon.firingRange);
 				Thread.Sleep(5);
 			SelfVoice.NLS("ens.wav", false);
 			String s = Common.mainGUI.receiveInput();
-			if (s.Equals("")) {
+			if (s.Equals(""))
+			{
 				Interaction.resumeAndUnmute();
 				resumeInput();
 				return;
@@ -4254,7 +4571,8 @@ weapon.firingRange);
 			// Head for the middle of the sector. This used to aim at the far corner of the next sector along,
 			// and refused sectors whose number started with 9 (such as c9) or 0.
 			float targetX, targetY;
-			if (!SectorMath.tryParseCenter(s, out targetX, out targetY)) {
+			if (!SectorMath.tryParseCenter(s, out targetX, out targetY))
+			{
 				SelfVoice.NLS("is.wav", false);
 				Interaction.resumeAndUnmute();
 				resumeInput();
@@ -4346,7 +4664,8 @@ weapon.firingRange);
 		{
 			//Player is not re-instantiated, so create a new weapon instance manually
 			//since the last one was destroyed (see Common, loadGame function)
-			if (!isAI) {
+			if (!isAI)
+			{
 				loadSounds();
 				createWeaponInstance();
 			}
@@ -4389,7 +4708,8 @@ weapon.firingRange);
 			if (!Mission.isSwarm || hasMissileWarned)
 				return;
 			missileWarnTime += Common.intervalMS;
-			if (missileWarnTime / 1000 >= 60) {
+			if (missileWarnTime / 1000 >= 60)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				ATCMessage = DSound.loadOgg(soundPath + "m1-1.ogg");
@@ -4408,7 +4728,8 @@ weapon.firingRange);
 			if (hasNotifiedRecharge)
 				return;
 			rechargeNotifyTime += Common.intervalMS;
-			if (rechargeNotifyTime / 1000 >= 5) {
+			if (rechargeNotifyTime / 1000 >= 5)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				ATCMessage = DSound.loadOgg(soundPath + "hf.ogg");
@@ -4417,7 +4738,8 @@ weapon.firingRange);
 				// Captain Chase's word on Julius's cooling system can be skipped with Enter, like the story's other
 				// scenes (2026 forum report). A held Enter key has to be let go first, so it doesn't skip by accident.
 				bool enterWasHeld = DXInput.isKeyHeldDown(Key.Return);
-				while (ATCMessage.isPlaying()) {
+				while (ATCMessage.isPlaying())
+				{
 					bool enterHeld = DXInput.isKeyHeldDown(Key.Return);
 					if (enterHeld && !enterWasHeld)
 						break;
@@ -4434,7 +4756,8 @@ weapon.firingRange);
 		private void announceNewSector()
 		{
 			String currentSector = Interaction.getSector(this, false);
-			if (!prevSector.Equals(currentSector)) {
+			if (!prevSector.Equals(currentSector))
+			{
 				prevSector = currentSector;
 				if (!SelfVoice.setPathTo("n", false))
 					return;
@@ -4472,11 +4795,13 @@ weapon.firingRange);
 				return;
 			if (onDeck)
 				return; // being rearmed on the carrier; the launch ends the landing
-			if (refuelerRanOutOfFuel) {
+			if (refuelerRanOutOfFuel)
+			{
 				ExtendedAudioBuffer msg = DSound.LoadSoundAlwaysLoud(DSound.SoundPath + "/rf13.wav");
 				DSound.PlaySound(msg, true, false);
 			}
-			if (callingRefueler) {
+			if (callingRefueler)
+			{
 				Mission.refueler.uncall();
 				callingRefueler = false;
 				announcedRefueler = false;
@@ -4486,14 +4811,16 @@ weapon.firingRange);
 					weapon.clearLock();
 				return;
 			}
-			if (landingOnCarrier) {
+			if (landingOnCarrier)
+			{
 				playCockpitSound(lockBrokenSound, "rad2.wav");
 				weapon.clearLock();
 				landingOnCarrier = false;
 				landingCarrier?.abort();
 				return;
 			}
-			if (strike) {
+			if (strike)
+			{
 				askStrikeService();
 				return;
 			}
@@ -4503,11 +4830,13 @@ weapon.firingRange);
 			// Says how many calls are left, as the strike missions' menu does (2026 forum report).
 			String[] oNames = { StoryCalls.refuelerItem(Mission.refuelCount, MaxRefuelCalls), "Land on the aircraft carrier" };
 			int index = Common.returnSvOrSr(() => Common.sVGenerateMenu(null, oArray), () => Common.GenerateMenu(null, oNames), Options.menuVoiceMode);
-			if (index == 0) {
+			if (index == 0)
+			{
 				callingRefueler = true;
 				Mission.refueler.call();
 			}
-			if (index == 1) {
+			if (index == 1)
+			{
 				landingOnCarrier = true;
 				weapon.lockIndex = Mission.carrier.id;
 				Mission.carrier.playerRequestLand();
@@ -4524,11 +4853,13 @@ weapon.firingRange);
 		private void announceRefueler()
 		{
 			if (!announcedRefueler
-				&& Weapons.inRange(this, Mission.refueler, weapon.radarRange)) {
+				&& Weapons.inRange(this, Mission.refueler, weapon.radarRange))
+			{
 				announcedRefueler = true;
 				if (Mission.refueler.message != null && DSound.isPlaying(Mission.refueler.message))
 					return; //don't play anything
-				if (Options.isPlayingOnline) {
+				if (Options.isPlayingOnline)
+				{
 					playLiveRadio(soundPath + "/rf11.ogg"); // online the game can't stop for it
 					return;
 				}
@@ -4547,7 +4878,6 @@ weapon.firingRange);
 				Thread.Sleep(20);
 			o.stopOgg();
 			Interaction.resumeAndUnmute();
-			o = null;
 		}
 
 		/*
@@ -4595,18 +4925,22 @@ weapon.firingRange);
 		private void landOnCarrier()
 		{
 			if (landingOnCarrier && !onDeck
-				&& successfulLanding(true) && collidesWith(landingCarrier)) {
+				&& successfulLanding(true) && collidesWith(landingCarrier))
+			{
 				z = 100f;
-				if (isSender()) {
+				if (isSender())
+				{
 					cloak(); //queues cloak command to send to server
 					sendObjectUpdate();
 				}
-				if (Options.isPlayingOnline) {
+				if (Options.isPlayingOnline)
+				{
 					beginDeckStop(); // online nothing pauses: the jet waits on the deck while the game goes on
 					return;
 				}
 				landingCarrier.landPlayer(); //method will take care of muting player, and unmuting before catapult
-				if (isSender()) {
+				if (isSender())
+				{
 					deCloak(); //Queues decloak command to send to server
 					sendObjectUpdate();
 				}
@@ -4641,9 +4975,12 @@ weapon.firingRange);
 		private void processInput()
 		{
 			Interlocked.Increment(ref pilotsAtControls);
-			try {
+			try
+			{
 				readControls();
-			} finally {
+			}
+			finally
+			{
 				Interlocked.Decrement(ref pilotsAtControls);
 			}
 		}
@@ -4653,17 +4990,19 @@ weapon.firingRange);
 			actionsThreadRunning = true;
 			KeyHelp.clear();
 			AnnouncementLog.begin();
-			while (!stopInput) {
+			while (!stopInput)
+			{
 				//Can't use isTerminate dhere since this projector will only terminate
 				//after this thread stops receiving input.
-				while (inputPause || Interaction.holderAt(0).haulted) {
+				while (inputPause || Interaction.holderAt(0).haulted)
+				{
 					//System.Diagnostics.Trace.WriteLine("Requested pause");
 					resetActions(); //clear what actions were already registered
-					//System.Diagnostics.Trace.WriteLine("Reset actions for " + name);
+									//System.Diagnostics.Trace.WriteLine("Reset actions for " + name);
 					weapon.setStrafe(false); //stop strafe sound so it doesn't play over lock menus, etc.
-					//System.Diagnostics.Trace.WriteLine("Strafe now false");
-					//in case we have a split second case of the player pressing a key
-					//but we're supposed to stop receiving input.
+											 //System.Diagnostics.Trace.WriteLine("Strafe now false");
+											 //in case we have a split second case of the player pressing a key
+											 //but we're supposed to stop receiving input.
 					actionsThreadRunning = false;
 					Thread.Sleep(10);
 					if (stopInput)
@@ -4673,7 +5012,8 @@ weapon.firingRange);
 				// SpinWait looks a few times, then gives the processor away, and sleeps now and then. The waits here
 				// and below used Thread.Sleep(0), which keeps a whole core busy for as long as the wait lasts.
 				SpinWait turn = new SpinWait();
-				while (iteratingActions) {
+				while (iteratingActions)
+				{
 					System.Diagnostics.Trace.WriteLine("Insite iterating actions condition");
 					if (stopInput || inputPause)
 						break; //prevent deadlock here.
@@ -4682,7 +5022,8 @@ weapon.firingRange);
 				}
 				readingInput = true;
 				DXInput.updateKeyboardState();
-				if (!Options.isPaused) {
+				if (!Options.isPaused)
+				{
 					check(Action.exitGame, true);
 					check(Action.decreaseMusicVolume);
 					check(Action.increaseMusicVolume);
@@ -4690,7 +5031,8 @@ weapon.firingRange);
 					check(Action.increaseSoundVolume, true);
 					check(Action.decreaseVoiceVolume, true);
 					check(Action.increaseVoiceVolume, true);
-					if (Options.isPlayingOnline) {
+					if (Options.isPlayingOnline)
+					{
 						check(Action.chat, true);
 						check(Action.whoIs, true);
 						check(Action.replyPrivateMessage, true);
@@ -4700,12 +5042,14 @@ weapon.firingRange);
 						check(Action.prevMessage, true);
 						check(Action.nextMessage, true);
 						check(Action.copyMessage, true);
-						if (waitingForHost()) {
+						if (waitingForHost())
+						{
 							startGame();
 						}
 					}
 
-					if (!waitingForHost()) { //Only let escape process if waiting for host, so objects can clean up.
+					if (!waitingForHost())
+					{ //Only let escape process if waiting for host, so objects can clean up.
 						if (throttlePosition == maxThrottlePosition)
 							actionsArray.Add(Action.activateAfterburners);
 						check(Action.throttleUp);
@@ -4715,7 +5059,8 @@ weapon.firingRange);
 						check(Action.switchToWeapon4, true);
 						check(Action.switchToWeapon5, true);
 						check(Action.weaponsRadar, true);
-						if (!isOnRunway) {
+						if (!isOnRunway)
+						{
 							check(Action.weaponsRadar, true);
 							check(Action.turnLeft);
 							check(Action.turnRight);
@@ -4723,7 +5068,8 @@ weapon.firingRange);
 							check(Action.bankRight);
 							check(Action.levelBank, true);
 							check(Action.levelNose, true);
-							if (!(check(Action.leftBarrelRoll) || check(Action.rightBarrelRoll)) && inBarrelRoll) {
+							if (!(check(Action.leftBarrelRoll) || check(Action.rightBarrelRoll)) && inBarrelRoll)
+							{
 								inBarrelRoll = false;
 								virtualNoseAngle = 0;
 								bankAngle = 0;
@@ -4753,11 +5099,12 @@ weapon.firingRange);
 						check(Action.activateAfterburners, true);
 						check(Action.togglePointOfView, true);
 					} //If !waiting for host
-					// The options menu also works on the runway while waiting for the host to start (forum request, Dec 2026).
+					  // The options menu also works on the runway while waiting for the host to start (forum request, Dec 2026).
 					check(Action.optionsMenu, true);
 					check(Action.squadMenu, true);
 					check(Action.dispatchMenu, true);
-					if (!Options.isPlayingOnline) {
+					if (!Options.isPlayingOnline)
+					{
 						check(Action.saveGame, true);
 						check(Action.loadGame, true);
 					}
@@ -4782,17 +5129,20 @@ weapon.firingRange);
 			SpinWait.SpinUntil(() => !readingInput);
 			iteratingActions = true;
 			bool continueStrafe = false;
-			if (isSender() && !weapon.stoppedStrafe) {
+			if (isSender() && !weapon.stoppedStrafe)
+			{
 				weapon.stoppedStrafe = true;
 				Client.addData(Action.endStrafe, id);
 			}
 			int count = actionsArray.Count;
-			foreach (Action action in actionsArray) {
+			foreach (Action action in actionsArray)
+			{
 				if (Options.mode == Options.Modes.training && !isAI)
 					acHistory.Add(action);
 				if (onDeck && isFlightControl(action))
 					continue; // being rearmed on the carrier: the jet isn't flying, and its engines are quiet
-				switch (action) {
+				switch (action)
+				{
 					case Action.addBot:
 						Client.addBot();
 						break;
@@ -4894,16 +5244,20 @@ weapon.firingRange);
 						break;
 					case Action.registerLock:
 						//don't break lock if AI, otherwise we'll get a break lock break lock break lock cycle
-						if (!isAI) {
+						if (!isAI)
+						{
 							//Landing beacon could be null if we're playing online.
-							if (weapon.isValidLock()) {
+							if (weapon.isValidLock())
+							{
 								// Don't allow to break a lock with the landing beacon or aircraft carrier, since these locks can't be re-obtained.
 								// (A strike mission's carrier is on the list all the time, so only a landing holds its lock.)
 								if ((Mission.landingBeacon != null && weapon.getLockedTarget().Equals(Mission.landingBeacon)) || (landingOnCarrier && weapon.getLockedTarget().Equals(landingCarrier)))
 									break;
 								weapon.clearLock();
 								playCockpitSound(lockBrokenSound, "rad2.wav");
-							} else {
+							}
+							else
+							{
 								bool gotLock = registerLock();
 								while (DXInput.isKeyHeldDown(Key.Escape) || DXInput.isJSButtonHeldDown())
 									Thread.Sleep(5);
@@ -4933,7 +5287,8 @@ weapon.firingRange);
 					case Action.fireWeapon:
 						if (trainer1 || trainer2 || onDeck)
 							break;
-						if (receivedShots.Count > 0) {
+						if (receivedShots.Count > 0)
+						{
 							// Another player's shot: fire the weapon they fired, with the projectile id their game gave it.
 							String[] fireArgs = receivedShots.Dequeue().Split(',');
 							weapon.nextID = id + fireArgs[1]; //weapons class should assign the given ID to the next created projectile
@@ -4946,7 +5301,8 @@ weapon.firingRange);
 						// their shots go out at once, not with the next full update up to a second later.
 						if (isSender() && weaponID != null && isStrikeCraft)
 							Client.addData(action, id, (byte)weapon.weaponIndex, weaponID);
-						else if (isSender() && weaponID != null) {
+						else if (isSender() && weaponID != null)
+						{
 							Client.addDeferred(action, id,
 							 (byte)weapon.weaponIndex, weaponID);
 						}
@@ -4969,7 +5325,8 @@ weapon.firingRange);
 						 * After fireWeapon is executed for the first time, getActions will take care of making sure weapons
 						 * don't switch.
 						 * */
-						if (gunFireCount == 0) {
+						if (gunFireCount == 0)
+						{
 							switchWeapon();
 							if (isSender())
 								Client.addData(Action.switchWeapon, id);
@@ -5137,7 +5494,8 @@ weapon.firingRange);
 				return;
 			if (ticksSinceBankKey >= AutoLevel.TicksBeforeEasing && bankAngle != 0)
 				bankAngle = AutoLevel.easeBank(bankAngle);
-			if (ticksSinceNoseKey >= AutoLevel.TicksBeforeEasing && virtualNoseAngle != 0) {
+			if (ticksSinceNoseKey >= AutoLevel.TicksBeforeEasing && virtualNoseAngle != 0)
+			{
 				bool inverted = facingState == FacingState.inverted;
 				// A rising nose angle is a pull when upright and a push when inverted, as with the keys and the stick.
 				virtualNoseAngle = AutoLevel.easeNose(virtualNoseAngle, up => canPitch(up ? !inverted : inverted));
@@ -5146,7 +5504,8 @@ weapon.firingRange);
 
 		private void soundLowFuelAlarm()
 		{
-			if (m_fuelWeight > 1000.0) {
+			if (m_fuelWeight > 1000.0)
+			{
 				if (DSound.isPlaying(lowFuelAlarm))
 					stopSound(lowFuelAlarm);
 				return;
@@ -5163,8 +5522,8 @@ weapon.firingRange);
 				return;
 			if (isAllied && m_fuelWeight <= m_maxFuelWeight * 0.3f)
 				return; // allies get lighter as they fly, but never run dry
-			// Two fighter engines in full afterburner burn about 90,000 pounds an hour (25 a second).
-			// This used to be 10 pounds every tick, four times that.
+						// Two fighter engines in full afterburner burn about 90,000 pounds an hour (25 a second).
+						// This used to be 10 pounds every tick, four times that.
 			if (afterburnersActive)
 				m_fuelWeight -= 25f * Common.interval;
 
@@ -5232,7 +5591,7 @@ weapon.firingRange);
 		private void playFinalOgg(String file)
 		{
 			Interaction.muteAllObjects(true); //Weapons will mute and clear themselves, so we just need to mute regular objects.
-			// One press skips the message and the explosion under it.
+											  // One press skips the message and the explosion under it.
 			if (Common.playUntilSkipped(file))
 				stopDeathSounds();
 		}
@@ -5265,23 +5624,21 @@ weapon.firingRange);
 		public void restoreDamage(int restorationAmount)
 		{
 			if (restorationAmount == 0
-				|| damage + restorationAmount > maxDamagePoints) {
+				|| damage + restorationAmount > maxDamagePoints)
+			{
 				damage = maxDamagePoints;
 				return;
 			}
 			damage += restorationAmount;
 		}
 
-		private void finishedInputEvent(String input)
-		{
-			this.input = input;
-		}
-
 		private bool tickDemoTimer()
 		{
-			if (Mission.isMission && Options.isDemo) {
+			if (Mission.isMission && Options.isDemo)
+			{
 				totalTime += Common.intervalMS;
-				if (totalTime / 60000 >= 15 || Mission.missionNumber == Mission.Stage.aboveIsland) {
+				if (totalTime / 60000 >= 15 || Mission.missionNumber == Mission.Stage.aboveIsland)
+				{
 					endDemo();
 					return true;
 				}
@@ -5295,7 +5652,8 @@ weapon.firingRange);
 			pauseInput();
 			Interaction.stopAndMute(false);
 			int conf = Common.returnSvOrSr(() => Common.sVGenerateMenu("q.wav", new String[] { "kd3.wav", "kd4.wav" }), () => Common.GenerateMenu("Do you really want to quit the game?", new string[] { "No", "Yes" }), Options.menuVoiceMode);
-			if (conf == 1) {
+			if (conf == 1)
+			{
 				hit(0, Interaction.Cause.quitGame);
 				Interaction.resumeWeapons();
 				return;
@@ -5314,7 +5672,8 @@ weapon.firingRange);
 			if (Mission.refueler.isConnecting
 				&& Weapons.inRange(this,
 				Mission.refueler,
-				Mission.refueler.connectRange)) {
+				Mission.refueler.connectRange))
+			{
 				connectToRefueler(); // online it happens live, without the story's pause
 				return; //don't fall through
 			}
@@ -5350,14 +5709,16 @@ weapon.firingRange);
 		{
 			if (!Mission.hasSentAircraft
 				&& Mission.missionNumber == Mission.Stage.powerPlant
-				&& x >= 210.0) {
+				&& x >= 210.0)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				ATCMessage = DSound.loadOgg(DSound.SoundPath + "/co1.ogg");
 				Interaction.stopAndMute(false);
 				ATCMessage.play();
 				long mark = Environment.TickCount;
-				while (ATCMessage.isPlaying()) {
+				while (ATCMessage.isPlaying())
+				{
 					if ((Environment.TickCount - mark) / 1000 >= 3 && (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown()))
 						break;
 					Thread.Sleep(10);
@@ -5372,7 +5733,8 @@ weapon.firingRange);
 
 		private void randomAttack()
 		{
-			if (!Mission.hasAnnouncedFighters && Mission.attackCounter / 1000 >= 270) {
+			if (!Mission.hasAnnouncedFighters && Mission.attackCounter / 1000 >= 270)
+			{
 				Mission.hasAnnouncedFighters = true;
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
@@ -5380,7 +5742,8 @@ weapon.firingRange);
 				ATCMessage.play();
 				return;
 			}
-			if (Mission.attackCounter / 1000 >= 300) {
+			if (Mission.attackCounter / 1000 >= 300)
+			{
 				Mission.attackCounter = 0;
 				Mission.hasAnnouncedFighters = false;
 				int numFighters = Common.getRandom(1, 2);
@@ -5391,9 +5754,11 @@ weapon.firingRange);
 
 		private void fireCruiseMissile()
 		{
-			if (cruiseFire / 1000 >= 30) {
+			if (cruiseFire / 1000 >= 30)
+			{
 				int fire = Common.getRandom(1, 3);
-				if (fire == 1) {
+				if (fire == 1)
+				{
 					cruiseFire = 0;
 					return;
 				}
@@ -5440,7 +5805,8 @@ weapon.firingRange);
 			if (z > 50000.0)
 				engineDamagePoints -= 2;
 
-			if (!RIOEngineWarned && getEngineDamagePercent() <= 50) {
+			if (!RIOEngineWarned && getEngineDamagePercent() <= 50)
+			{
 				playRIO(soundPath + "hd.wav");
 				RIOEngineWarned = true;
 			}
@@ -5454,7 +5820,8 @@ weapon.firingRange);
 
 		private void repairEngine()
 		{
-			if (engineDamagePoints < maxEngineDamagePoints && z < 50000.0) {
+			if (engineDamagePoints < maxEngineDamagePoints && z < 50000.0)
+			{
 				engineDamagePoints++;
 				if (engineDamagePoints > maxEngineDamagePoints)
 					engineDamagePoints = maxEngineDamagePoints;
@@ -5544,6 +5911,14 @@ weapon.firingRange);
 				deactivateAfterburners();
 			if (engine != null)
 				engine.setFrequency(freqInterval());
+			if (old.RumbleSemitones != j.RumbleSemitones)
+				jetRumble?.setFrequency(j.RumbleSemitones);
+		}
+
+		/// <summary>True for a strike mission's heavy bomber.</summary>
+		public bool isBomber
+		{
+			get { return m_jet == Jets.HeavyBomber; }
 		}
 
 		/// <summary>The fastest the landing gear may be lowered or flown with realistic flight, in mph (about 300 knots).</summary>
@@ -5576,7 +5951,8 @@ weapon.firingRange);
 				g = available;
 			float thrust = FlightModel.thrust(engineSpeed, afterburnerSeconds, enginesOff || outOfFuel(), speed, z, airframe);
 			float pitch = virtualNoseAngle;
-			if (isAI) {
+			if (isAI)
+			{
 				// Computer jets change altitude directly, so work out their climb angle from how far they rose this tick.
 				float forward = Common.convertToFeet(Common.convertToTickDistance(speed));
 				float dz = float.IsNaN(lastRealisticZ) ? 0f : z - lastRealisticZ;
@@ -5605,11 +5981,14 @@ weapon.firingRange);
 		{
 			if (!isRealisticFlight)
 				return true;
-			if (up) {
+			if (up)
+			{
 				if (pitchUpBudget < 2f)
 					return false;
 				pitchUpBudget -= 2f;
-			} else {
+			}
+			else
+			{
 				if (pitchDownBudget < 2f)
 					return false;
 				pitchDownBudget -= 2f;
@@ -5627,7 +6006,8 @@ weapon.firingRange);
 			// Pulling back in a bank tightens the turn (see getRateOfTurn), so only part of the pull raises the nose.
 			if (target > 0 && stickPullsIntoTurn())
 				target = (int)Math.Round(target * StickBank.pullClimbShare(bankAngle));
-			if (!isRealisticFlight) {
+			if (!isRealisticFlight)
+			{
 				virtualNoseAngle = target;
 				return;
 			}
@@ -5667,7 +6047,8 @@ weapon.firingRange);
 
 		public override void hit(bool lts)
 		{
-			if (!isAI || autoPlayTarget) {
+			if (!isAI || autoPlayTarget)
+			{
 				playCockpitSound(ltsHit, "ca1-1.wav");
 				playRIO(soundPath + "he41.wav", false);
 			}
@@ -5676,24 +6057,28 @@ weapon.firingRange);
 		public void announceRecharging()
 		{
 			int x = Common.getRandom(1, 2);
-			if (x == 1) {
+			if (x == 1)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				ATCMessage = DSound.loadOgg(DSound.SoundPath + "/hg1.ogg");
 				ATCMessage.play();
-			} else  //if RIO
+			}
+			else  //if RIO
 				playRIO(soundPath + "hg2.wav", true);
 		}
 
 		public void announceDoneCharging()
 		{
 			int x = Common.getRandom(1, 2);
-			if (x == 1) {
+			if (x == 1)
+			{
 				if (ATCMessage != null)
 					ATCMessage.stopOgg();
 				ATCMessage = DSound.loadOgg(DSound.SoundPath + "/hh1.ogg");
 				ATCMessage.play();
-			} else
+			}
+			else
 				playRIO(soundPath + "hh" + Common.getRandom(2, 3) + ".wav", true);
 		}
 
@@ -5706,7 +6091,8 @@ weapon.firingRange);
 
 		private void tickGunWaitTimer()
 		{
-			if (gunWaitTime > 0) {
+			if (gunWaitTime > 0)
+			{
 				gunWaitTime += Common.intervalMS;
 				if (gunWaitTime / 1000 >= pilot.gunWaitSeconds(maxGunWaitTime))
 					gunWaitTime = 0;
@@ -5715,7 +6101,8 @@ weapon.firingRange);
 
 		public void notifyOf(Notifications n, bool inRange)
 		{
-			if (inRange) {
+			if (inRange)
+			{
 				if (n == Notifications.strafe)
 					playRIO(soundPath + "he1" + Common.getRandom(1, 2) + ".wav", false);
 				else if (n == Notifications.missileLaunch)
@@ -5731,97 +6118,109 @@ weapon.firingRange);
 		{
 			if (isAI)
 				resetActions();
-			lock (dataLocker) {
+			lock (dataLocker)
+			{
 				if (queue.BaseStream.Length == 0) //we have no commands from the server
 					return;
 				Client.Fields uC; //current field, such as 2 for damage.
 				System.Diagnostics.Trace.WriteLine(name + " received data");
-				try {
-				while (queue.BaseStream.Length > queue.BaseStream.Position) {
-					System.Diagnostics.Trace.WriteLine("Positions: " + queue.BaseStream.Position + ", " + queue.BaseStream.Length);
+				try
+				{
+					while (queue.BaseStream.Length > queue.BaseStream.Position)
+					{
+						System.Diagnostics.Trace.WriteLine("Positions: " + queue.BaseStream.Position + ", " + queue.BaseStream.Length);
 
-					//See plans/objects.txt for information on each field.
-					int maxArgs = queue.ReadInt16();
-					System.Diagnostics.Trace.WriteLine(maxArgs);
-					for (int numArgs = 1; numArgs <= maxArgs; numArgs++) {
-						uC = (Client.Fields)queue.ReadByte();
-						System.Diagnostics.Trace.WriteLine(uC);
-						switch (uC) {
-							case Client.Fields.damage:
-								damage = queue.ReadInt32();
-								break;
-							case Client.Fields.direction:
-								direction = queue.ReadInt32();
-								break;
-							case Client.Fields.x: {
-								float sentX = queue.ReadSingle();
-								// Every pilot's own jet waits at the same spot, so before the host starts, copies of the other
-								// jets keep their own place beside us and their engines are heard spread across the runway in
-								// stereo (forum request, Dec 2026). They move to where they really are once the game starts.
-								if (!holdsWaitingSpot())
-									x = sentX;
-								break;
-							}
-							case Client.Fields.y: {
-								float sentY = queue.ReadSingle();
-								if (!holdsWaitingSpot())
-									y = sentY;
-								break;
-							}
-							case Client.Fields.z:
-								z = queue.ReadSingle();
-								break;
-							case Client.Fields.speed:
-								speed = queue.ReadSingle();
-								break;
-							case Client.Fields.throttlePosition:
-								throttlePosition = queue.ReadInt32();
-								break;
-							case Client.Fields.isOnRunway:
-								isOnRunway = queue.ReadBoolean();
-								break;
-							case Client.Fields.afterburnersActive:
-								afterburnersActive = queue.ReadBoolean();
-								break;
-							case Client.Fields.cloakStatus:
-								setCloakStatus(queue.ReadBoolean());
-								break;
-						} //switch
-					} //each attribute
+						//See plans/objects.txt for information on each field.
+						int maxArgs = queue.ReadInt16();
+						System.Diagnostics.Trace.WriteLine(maxArgs);
+						for (int numArgs = 1; numArgs <= maxArgs; numArgs++)
+						{
+							uC = (Client.Fields)queue.ReadByte();
+							System.Diagnostics.Trace.WriteLine(uC);
+							switch (uC)
+							{
+								case Client.Fields.damage:
+									damage = queue.ReadInt32();
+									break;
+								case Client.Fields.direction:
+									direction = queue.ReadInt32();
+									break;
+								case Client.Fields.x:
+									{
+										float sentX = queue.ReadSingle();
+										// Every pilot's own jet waits at the same spot, so before the host starts, copies of the other
+										// jets keep their own place beside us and their engines are heard spread across the runway in
+										// stereo (forum request, Dec 2026). They move to where they really are once the game starts.
+										if (!holdsWaitingSpot())
+											x = sentX;
+										break;
+									}
+								case Client.Fields.y:
+									{
+										float sentY = queue.ReadSingle();
+										if (!holdsWaitingSpot())
+											y = sentY;
+										break;
+									}
+								case Client.Fields.z:
+									z = queue.ReadSingle();
+									break;
+								case Client.Fields.speed:
+									speed = queue.ReadSingle();
+									break;
+								case Client.Fields.throttlePosition:
+									throttlePosition = queue.ReadInt32();
+									break;
+								case Client.Fields.isOnRunway:
+									isOnRunway = queue.ReadBoolean();
+									break;
+								case Client.Fields.afterburnersActive:
+									afterburnersActive = queue.ReadBoolean();
+									break;
+								case Client.Fields.cloakStatus:
+									setCloakStatus(queue.ReadBoolean());
+									break;
+							} //switch
+						} //each attribute
 
-					//Next, we have custom attributes.
-					//This is array of attributes in form c:co, args[arg1, arg2,  etc.]
-					if ((maxArgs = queue.ReadInt16()) == 0)
-						continue; //didn't pass any custom attributes.
-					System.Diagnostics.Trace.WriteLine("Custom arg size " + maxArgs);
-					Action a;
-					for (int numArgs = 1; numArgs <= maxArgs; numArgs++) {
-						a = (Action)queue.ReadByte();
-						System.Diagnostics.Trace.WriteLine(a);
-						if (a != Action.registerLock && a != Action.fireWeapon)
-							actionsArray.Add(a);
-						else {
-							if (a == Action.registerLock) {
-								//If multiple locks occurred in one chunk, execute them in order
-								if (lockTag == null)
-									lockTag = "";
-								lockTag += queue.ReadString() + ".";
-							}
-							if (a == Action.fireWeapon) {
-								/* If we got multiple fire actions in one data chunk,
-								 * make sure they're only executed every tick.
-								 * This way, the duplicate stays in sync with the player.
-								 * */
-								if (fireTag == null)
-									fireTag = "";
-								fireTag += queue.ReadByte() + "," + queue.ReadString() + ".";
-								shotsArrived = true;
-							} //if fire tag
-						} //if we have parameters
-					} //every command
-				} //for index = 0
+						//Next, we have custom attributes.
+						//This is array of attributes in form c:co, args[arg1, arg2,  etc.]
+						if ((maxArgs = queue.ReadInt16()) == 0)
+							continue; //didn't pass any custom attributes.
+						System.Diagnostics.Trace.WriteLine("Custom arg size " + maxArgs);
+						Action a;
+						for (int numArgs = 1; numArgs <= maxArgs; numArgs++)
+						{
+							a = (Action)queue.ReadByte();
+							System.Diagnostics.Trace.WriteLine(a);
+							if (a != Action.registerLock && a != Action.fireWeapon)
+								actionsArray.Add(a);
+							else
+							{
+								if (a == Action.registerLock)
+								{
+									//If multiple locks occurred in one chunk, execute them in order
+									if (lockTag == null)
+										lockTag = "";
+									lockTag += queue.ReadString() + ".";
+								}
+								if (a == Action.fireWeapon)
+								{
+									/* If we got multiple fire actions in one data chunk,
+									 * make sure they're only executed every tick.
+									 * This way, the duplicate stays in sync with the player.
+									 * */
+									if (fireTag == null)
+										fireTag = "";
+									fireTag += queue.ReadByte() + "," + queue.ReadString() + ".";
+									shotsArrived = true;
+								} //if fire tag
+							} //if we have parameters
+						} //every command
+					} //for index = 0
 				}
-				catch (Exception e) when (e is EndOfStreamException || e is IOException || e is ArgumentException || e is FormatException) {
+				catch (Exception e) when (e is EndOfStreamException || e is IOException || e is ArgumentException || e is FormatException)
+				{
 					// A cut-short or made-up update from another player is dropped; it must not end this player's game.
 					Common.logError(e, "Ignored a malformed update for " + name + ".");
 				}
@@ -5851,11 +6250,13 @@ weapon.firingRange);
 
 		public void createWeaponInstance()
 		{
-			if (!isInherited()) { //chopper will consruct own weapon
-				weapon = new Weapons((Projector)this,
+			if (!isInherited())
+			{ //chopper will consruct own weapon
+				weapon = new Weapons(this,
 				 WeaponTypes.guns, WeaponTypes.missile,
 				 WeaponTypes.laserCannonSystem, WeaponTypes.cruiseMissile);
-				if ((!isAI) || autoPlayTarget) {
+				if ((!isAI) || autoPlayTarget)
+				{
 					weapon.strike += strike;
 					weapon.destroy += destroy;
 					weapon.addValidIndex(WeaponTypes.missileInterceptor);
@@ -5869,9 +6270,11 @@ weapon.firingRange);
 			List<Projector> w = null;
 			string[] menuStr = null;
 			String name = "";
-			if ((w = Interaction.getProjectiles(this)) != null) {
+			if ((w = Interaction.getProjectiles(this)) != null)
+			{
 				menuStr = new String[w.Count];
-				for (int i = 0; i < w.Count; i++) {
+				for (int i = 0; i < w.Count; i++)
+				{
 					if (w[i] is CruiseMissile)
 						name = Common.returnSvOrSr(() => "wcm.wav", () => "Cruise Missile", Options.menuVoiceMode);
 					else
@@ -5905,7 +6308,8 @@ weapon.firingRange);
 			bool e = false, t = false;
 			// For the f1..fn keys, we set flags to none so that the SAPISpeech API won't wait for the screen-reader to finish speaking.
 			// This is necessary for us to enter the code to mute the game, where we end up waiting ourselves until the screen-reader finishes.
-			if (DXInput.IsShift()) {
+			if (DXInput.IsShift())
+			{
 				if (DXInput.isFirstPress(Key.F1, false))
 					e = statusKey("Shift+F1", "sector", Status.sector);
 				else if (DXInput.isFirstPress(Key.F2, false))
@@ -5916,7 +6320,9 @@ weapon.firingRange);
 					e = statusKey("Shift+F4", "heading", Status.course);
 				else if (DXInput.isFirstPress(Key.F5, false))
 					e = statusKey("Shift+F5", "locked target's health", Status.targetIntegrity);
-			} else if (DXInput.IsAlt()) {
+			}
+			else if (DXInput.IsAlt())
+			{
 				if (DXInput.isFirstPress(Key.F1, false))
 					e = statusKey("Alt+F1", "fuel", Status.fuel);
 				else if (DXInput.isFirstPress(Key.F2, false))
@@ -5925,7 +6331,9 @@ weapon.firingRange);
 					e = statusKey("Alt+F3", "race position", Status.rank);
 				else if (DXInput.isFirstPress(Key.F5, false))
 					e = statusKey("Alt+F5", "engine health", Status.engineIntegrity);
-			} else {
+			}
+			else
+			{
 				if (DXInput.isFirstPress(Key.F1, false))
 					e = statusKey("F1", "locked target's position and distance", Status.target);
 				else if (DXInput.isFirstPress(Key.F2, false))
@@ -5938,9 +6346,11 @@ weapon.firingRange);
 					e = statusKey("F5", "health of your jet", Status.integrity);
 				else if (DXInput.isFirstPress(Key.Equals, false))
 					e = statusKey("Equals", "position and distance of your nearest ally", Status.nearestAlly);
-				else if (DXInput.isKeyHeldDown(Key.Tab, false)) {
+				else if (DXInput.isKeyHeldDown(Key.Tab, false))
+				{
 					t = executeTABStatusCommand();
-					if (!t) {
+					if (!t)
+					{
 						// A letter with nothing to say (O before the story's first objective) would otherwise reach the game
 						// while it's still held, and O opened the in-flight options.
 						while (DXInput.isKeyHeldDown() && !readoutOver())
@@ -5953,14 +6363,17 @@ weapon.firingRange);
 				}
 			} //if not alt or shift
 
-			if (e) {
+			if (e)
+			{
 				pauseInput();
 				Interaction.stopAndMute(false);
 			}
-			if (e || t) {
+			if (e || t)
+			{
 				while (DXInput.isKeyHeldDown() && !readoutOver())
 					Thread.Sleep(0);
-				while (Common.returnSvOrSr(() => SelfVoice.isThreadRunning(), () => SapiSpeech.isSpeaking(), Options.statusVoiceMode)) {
+				while (Common.returnSvOrSr(() => SelfVoice.isThreadRunning(), () => SapiSpeech.isSpeaking(), Options.statusVoiceMode))
+				{
 					if (DXInput.isKeyHeldDown() || DXInput.isJSButtonHeldDown() || readoutOver())
 						break;
 					Thread.Sleep(5);
@@ -5973,7 +6386,8 @@ weapon.firingRange);
 
 		private bool executeTABStatusCommand()
 		{
-			if (DXInput.isKeyHeldDown(Key.Tab)) {
+			if (DXInput.isKeyHeldDown(Key.Tab))
+			{
 				Key k = Key.Unknown;
 				bool target = false; //true if wants opponent's info
 				pauseInput();
@@ -5993,8 +6407,10 @@ weapon.firingRange);
 					Thread.Sleep(5);
 				while ((k = DXInput.getKeyPressed()) == Key.Unknown && !readoutOver())
 					Thread.Sleep(0);
-				if (DXInput.isKeyHeldDown(Key.Tab)) {
-					if (!weapon.isValidLock()) {
+				if (DXInput.isKeyHeldDown(Key.Tab))
+				{
+					if (!weapon.isValidLock())
+					{
 						//Make sure we don't fall through to another status mode issueance.
 						while (DXInput.isKeyHeldDown(Key.Tab))
 							Thread.Sleep(5);
@@ -6006,7 +6422,7 @@ weapon.firingRange);
 					}, () =>
 					{
 						SapiSpeech.speak(Common.spokenNameOf(weapon.getLockedTarget()));
-					}, (Options.isPlayingOnline)?Options.VoiceModes.screenReader:Options.statusVoiceMode);
+					}, (Options.isPlayingOnline) ? Options.VoiceModes.screenReader : Options.statusVoiceMode);
 					target = true;
 					while (DXInput.isKeyHeldDown(Key.Tab))
 						Thread.Sleep(5);
@@ -6019,18 +6435,21 @@ weapon.firingRange);
 				// Q (stop speech) or Escape closes the panel at once: speech stops, and the key waits to be let go here so it
 				// doesn't reach the game afterwards (Escape would open the leave-game question). Forum report, Dec 2026:
 				// Q in the panel seemed to leave the player in it rather than backing out.
-				if (k == Key.Q || k == Key.Escape) {
+				if (k == Key.Q || k == Key.Escape)
+				{
 					SapiSpeech.purge();
 					SelfVoice.purge(true);
 					while (DXInput.isKeyHeldDown(k))
 						Thread.Sleep(5);
 					return false;
 				}
-				switch (k) {
+				switch (k)
+				{
 					case Key.LeftShift:
 					case Key.RightShift:
 						Key theKey = Key.Unknown;
-						while (theKey == Key.Unknown) {
+						while (theKey == Key.Unknown)
+						{
 							if (DXInput.isKeyHeldDown(Key.F))
 								theKey = Key.F;
 							if (!DXInput.IsShift())
@@ -6184,10 +6603,11 @@ weapon.firingRange);
 		private void startGame()
 		{
 			BinaryReader resp = null;
-			if (Client.gameHost && DXInput.isFirstPress(Key.Return)) {
+			if (Client.gameHost && DXInput.isFirstPress(Key.Return))
+			{
 				if (!Client.tryGetResponse(CSCommon.buildCMDString(CSCommon.cmd_requestStartGame), out resp))
 					return; // The server didn't answer; the online session has ended.
-				if (resp.ReadByte() == (byte)1)
+				if (resp.ReadByte() == 1)
 					Client.hostStartedGame = true;
 				else
 					SelfVoice.playOrSay(DSound.NSoundPath + "/cn.wav");
@@ -6225,7 +6645,8 @@ weapon.firingRange);
 			// read down when theirs is up. The reminder is for the pilot flying it, so a watcher never hears it.
 			if (isReceiver())
 				return;
-			if (!isLandingGearRetracted && z > gearWarningAltitude && isNextRoundtime(ref gearWarningTime, maxGearWarningTime)) {
+			if (!isLandingGearRetracted && z > gearWarningAltitude && isNextRoundtime(ref gearWarningTime, maxGearWarningTime))
+			{
 				playRIO(soundPath + "he3" + Common.getRandom(1, 2) + ".wav");
 				maxGearWarningTime = Common.getRandom(15000, 60000);
 			}
@@ -6236,11 +6657,14 @@ weapon.firingRange);
 			if (!weapon.isValidLock())
 				return;
 			Projector p = weapon.getLockedTarget();
-			if (targetState != TargetState.ascending && p.z > z && p.z > ctz) {
+			if (targetState != TargetState.ascending && p.z > z && p.z > ctz)
+			{
 				playRIO(soundPath + "he91.wav");
 				targetState = TargetState.ascending;
 				ctz = p.z;
-			} else if (targetState != TargetState.descending && p.z < z && p.z < ctz) {
+			}
+			else if (targetState != TargetState.descending && p.z < z && p.z < ctz)
+			{
 				playRIO(soundPath + "he8" + Common.getRandom(1, 2) + ".wav");
 				targetState = TargetState.descending;
 				ctz = p.z;
@@ -6249,10 +6673,12 @@ weapon.firingRange);
 
 		private void bank()
 		{
-			try {
+			try
+			{
 				if (bankAngle == 0)
 					return;
-				if (Math.Abs(bankAngle) == 90) {
+				if (Math.Abs(bankAngle) == 90)
+				{
 					if (speed <= 400.0 && !isReceiver()) // another player's engine is theirs (followPilotsEngine)
 						turnOffEngine();
 					return;
@@ -6265,7 +6691,8 @@ weapon.firingRange);
 				if (!isAI && pDir != direction)
 					speakCourseChange();
 			}
-			catch (Exception e) {
+			catch (Exception e)
+			{
 				Common.handleError(e, "" + getRateOfTurn() + ", " + bankAngle + ", " + getHorizontalSpeed());
 			}
 		}
@@ -6287,7 +6714,8 @@ weapon.firingRange);
 		}
 		private void roll()
 		{
-			if (!isRollConditions()) {
+			if (!isRollConditions())
+			{
 				rollTime = 0;
 				if (barrelRoll())
 					rollState = RollState.barrelRoll;
@@ -6299,17 +6727,22 @@ weapon.firingRange);
 				rollState = RollState.loop;
 			else
 				rollState = RollState.aileronRoll;
-			if ((rollTime += Common.intervalMS) > rollMilliseconds()) {
-				if (rollState == RollState.loop) {
-					changeDirectionTo((int)Degrees.getDegreeValue(direction + 180));
+			if ((rollTime += Common.intervalMS) > rollMilliseconds())
+			{
+				if (rollState == RollState.loop)
+				{
+					changeDirectionTo(Degrees.getDegreeValue(direction + 180));
 					if (!inSplitS) //split-S needs angle to be -90 so it knows the loop is done; will adjust to 0 on its own
 						virtualNoseAngle = 0;
 				}
-				if (facingState == FacingState.upright) {
+				if (facingState == FacingState.upright)
+				{
 					facingState = FacingState.inverted;
 					if (Options.mode == Options.Modes.training && rollState == RollState.aileronRoll && currentStage == TrainingStages.splitS)
 						completedTrainingStage = true; //move to TrainingStages.loop
-				} else {
+				}
+				else
+				{
 					facingState = FacingState.upright;
 					if (Options.mode == Options.Modes.training && rollState == RollState.loop && (currentStage == TrainingStages.loop || currentStage == TrainingStages.splitS2))
 						completedTrainingStage = true; //move to TrainingStages.HudCourse or killFighter2
@@ -6343,10 +6776,12 @@ weapon.firingRange);
 				return false;
 			rollState = RollState.barrelRoll;
 			int pDir = direction;
-			try {
+			try
+			{
 				turn(getRateOfTurn());
 			}
-			catch (OverflowException e) {
+			catch (OverflowException e)
+			{
 				throw new OverflowException(e.Message + " Bank angle: " + bankAngle + " AOA: " + virtualNoseAngle + " rate of turn: " + getRateOfTurn());
 			}
 			if (!isAI && pDir != direction)
@@ -6371,12 +6806,14 @@ weapon.firingRange);
 			if (watched != null)
 				return watched.turnRate;
 			float turnRate = base.getRateOfTurn();
-			if (stickPullsIntoTurn() && DXInput.JSYAxis() > 0 && !conditionForBarrelRoll()) {
+			if (stickPullsIntoTurn() && DXInput.JSYAxis() > 0 && !conditionForBarrelRoll())
+			{
 				// Back stick in a bank tightens the turn, up to the g the wing can pull at this speed (classic flight too).
 				float maxG = FlightModel.availableG(speed, z, currentWeight(), !isLandingGearRetracted, airframe);
 				turnRate = StickBank.pullTurnRate(turnRate, bankAngle, DXInput.JSYAxis() / 9f, maxG);
 			}
-			if (isRealisticFlight) {
+			if (isRealisticFlight)
+			{
 				// The bank angle sets the turn rate as before, but the jet can't pull more g than the wing
 				// can make at this speed, or more than the 9 g limit.
 				float hSpeed = getHorizontalSpeed();
@@ -6394,7 +6831,8 @@ weapon.firingRange);
 		{
 			if (inBarrelRoll || isLeveling)
 				return;
-			if (!inSplitS) {
+			if (!inSplitS)
+			{
 				if (navigatingToSector())
 					stopSectorNav();
 				endAutoElevation();
@@ -6404,11 +6842,13 @@ weapon.firingRange);
 			}
 			if (rollTime % 1000 == 0)
 				System.Diagnostics.Debug.WriteLine("Roll time " + rollTime);
-			if (facingState == FacingState.inverted) {
+			if (facingState == FacingState.inverted)
+			{
 				bankAngle = 0;
 				virtualNoseAngle = -90;
 			}
-			if (virtualNoseAngle == -90 && facingState == FacingState.upright) {
+			if (virtualNoseAngle == -90 && facingState == FacingState.upright)
+			{
 				virtualNoseAngle = 0;
 				inSplitS = false;
 				System.Diagnostics.Debug.WriteLine("Came out of split s.");
@@ -6417,7 +6857,8 @@ weapon.firingRange);
 
 		private void playRollSound()
 		{
-			if (rollState == RollState.none) {
+			if (rollState == RollState.none)
+			{
 				if (DSound.isPlaying(barrelRollSound))
 					stopSound(barrelRollSound);
 				if (DSound.isPlaying(aileronRollSound))
@@ -6429,12 +6870,14 @@ weapon.firingRange);
 				stopSound(barrelRollSound);
 			if (DSound.isPlaying(aileronRollSound) && (rollState != RollState.aileronRoll || rollState == RollState.loop))
 				stopSound(aileronRollSound);
-			if (rollState == RollState.aileronRoll || rollState == RollState.barrelRoll) { //banking
+			if (rollState == RollState.aileronRoll || rollState == RollState.barrelRoll)
+			{ //banking
 				if (bankAngle > 0)
 					DSound.setPan(rollSound, facingState == FacingState.upright ? 1.0f : -1.0f);
 				else
 					DSound.setPan(rollSound, facingState == FacingState.upright ? -1.0f : 1.0f);
-			} else //loop
+			}
+			else //loop
 				DSound.setPan(rollSound, 0.0f);
 			playSound(rollSound, false, true);
 		}
@@ -6509,7 +6952,8 @@ weapon.firingRange);
 			if (TDV.Tutorial.TutorialSession.active || !isRealisticFlight)
 				return;
 			string note = null;
-			switch (currentStage) {
+			switch (currentStage)
+			{
 				case TrainingStages.splitS:
 				case TrainingStages.splitS2:
 					note = "With realistic flight, a split-S costs thousands of feet, more the faster you go. Below 15,000 feet, slow to about 350 knots first.";
@@ -6530,32 +6974,38 @@ weapon.firingRange);
 
 		private void doTraining()
 		{
-			if (!trainingCheckpointChecked && !isAI) {
+			if (!trainingCheckpointChecked && !isAI)
+			{
 				trainingCheckpointChecked = true;
 				if (!TDV.Tutorial.TutorialSession.active)
 					startTrainingAtCheckpoint(TDV.Tutorial.TrainingCheckpoint.takeTrainingStartLesson());
 			}
 			trainingSpeedChange = speed - trainingLastSpeed;
 			trainingLastSpeed = speed;
-			if (trainingTimedStage != currentStage) {
+			if (trainingTimedStage != currentStage)
+			{
 				trainingTimedStage = currentStage;
 				trainingStageSeconds = 0f;
-			} else
+			}
+			else
 				trainingStageSeconds += Common.interval;
 			// The spoken tutorial runs these same stages, with its own steps and hints (AircraftTutorial.cs).
 			if (TDV.Tutorial.TutorialSession.active && !isAI && tutorialTick())
 				return;
 			checkPracticeJetDown(); // shot down before the step that asks for it, so move on instead of waiting
 			checkLandedEarly(); // touched down before the landing step, so count it as the landing
-			if (currentStage == TrainingStages.turnedOnAfterburners) {
+			if (currentStage == TrainingStages.turnedOnAfterburners)
+			{
 				completedTrainingStage = DSound.isPlaying(afFlame);
 			}
 
-			if (currentStage == TrainingStages.turnedOffAfterburners) {
+			if (currentStage == TrainingStages.turnedOffAfterburners)
+			{
 				completedTrainingStage = !afterburnersActive;
 			}
 
-			if (currentStage == TrainingStages.hudSpeed) {
+			if (currentStage == TrainingStages.hudSpeed)
+			{
 				completedTrainingStage = lastStatusCommand == Status.speedometer;
 				if (!completedTrainingStage && lastStatusCommand != Status.none)
 					playIncorrectTrainingCommand();
@@ -6563,67 +7013,81 @@ weapon.firingRange);
 				lastStatusCommand = Status.none;
 			}
 
-			if (currentStage == TrainingStages.takeoff) {
+			if (currentStage == TrainingStages.takeoff)
+			{
 				completedTrainingStage = !isOnRunway;
 			}
 
-			if (currentStage == TrainingStages.levelOut) {
+			if (currentStage == TrainingStages.levelOut)
+			{
 				completedTrainingStage = virtualNoseAngle == 0;
 			}
 
-			if (currentStage == TrainingStages.throttleUp) {
+			if (currentStage == TrainingStages.throttleUp)
+			{
 				completedTrainingStage = throttlePosition >= 7;
 			}
 
-			if (currentStage == TrainingStages.stopAccelerating) {
+			if (currentStage == TrainingStages.stopAccelerating)
+			{
 				completedTrainingStage = speed == matchSpeed || isRealisticFlight && realisticSpeedSettled(20f);
 			}
 
-			if (currentStage == TrainingStages.putInGear) {
+			if (currentStage == TrainingStages.putInGear)
+			{
 				if (z < 2000f)
 					z = 2000f;
 				completedTrainingStage = isLandingGearRetracted;
 			}
 
-			if (currentStage == TrainingStages.increaseAOA) {
+			if (currentStage == TrainingStages.increaseAOA)
+			{
 				playAlarms = true;
 				completedTrainingStage = z > minAltitude + 500f;
 			}
 
-			if (currentStage == TrainingStages.aboveHardDeck) {
+			if (currentStage == TrainingStages.aboveHardDeck)
+			{
 				completedTrainingStage = z > minAltitude + 500f;
 			}
 
-			if (currentStage == TrainingStages.levelOutAboveHardDeck) {
+			if (currentStage == TrainingStages.levelOutAboveHardDeck)
+			{
 				completedTrainingStage = virtualNoseAngle == 0;
 			}
 
-			if (currentStage == TrainingStages.throttleTo0) {
+			if (currentStage == TrainingStages.throttleTo0)
+			{
 				completedTrainingStage = throttlePosition == minThrottlePosition;
 			}
 
-			if (currentStage == TrainingStages.throttleBackUp) {
+			if (currentStage == TrainingStages.throttleBackUp)
+			{
 				completedTrainingStage = DSound.isPlaying(afFlame)
 					&& (speed == maxSpeed || isRealisticFlight && trainingSpeedChange >= 0f && realisticSpeedSettled(30f));
 			}
 
-			if (currentStage == TrainingStages.checkSpeed) {
+			if (currentStage == TrainingStages.checkSpeed)
+			{
 				completedTrainingStage = lastStatusCommand == Status.speedometer;
 				if (completedTrainingStage)
 					lastStatusCommand = Status.none;
 			}
 
-			if (currentStage == TrainingStages.backOffAfterburners) {
+			if (currentStage == TrainingStages.backOffAfterburners)
+			{
 				completedTrainingStage = !afterburnersActive;
 			}
 
-			if (currentStage == TrainingStages.courseTo30) {
+			if (currentStage == TrainingStages.courseTo30)
+			{
 				if (!saidInstructions)
 					direction = 0;
 				completedTrainingStage = direction == 30;
 			}
 
-			if (currentStage == TrainingStages.bankRightTo30) {
+			if (currentStage == TrainingStages.bankRightTo30)
+			{
 				completedTrainingStage = bankAngle >= 30;
 				if (!completedTrainingStage && (didAction(Action.bankLeft) || didAction(Action.leftBarrelRoll) || didAction(Action.rightBarrelRoll)))
 					playIncorrectTrainingCommand();
@@ -6631,7 +7095,8 @@ weapon.firingRange);
 					incorrectCommand = false;
 			}
 
-			if (currentStage == TrainingStages.checkTurnRate) {
+			if (currentStage == TrainingStages.checkTurnRate)
+			{
 				completedTrainingStage = lastStatusCommand == Status.turnRate;
 				if (!completedTrainingStage && lastStatusCommand != Status.none)
 					playIncorrectTrainingCommand();
@@ -6639,11 +7104,13 @@ weapon.firingRange);
 				lastStatusCommand = Status.none;
 			}
 
-			if (currentStage == TrainingStages.brake) {
+			if (currentStage == TrainingStages.brake)
+			{
 				completedTrainingStage = didAction(Action.brake);
 			}
 
-			if (currentStage == TrainingStages.checkTurnRate2) {
+			if (currentStage == TrainingStages.checkTurnRate2)
+			{
 				completedTrainingStage = lastStatusCommand == Status.turnRate;
 				if (!completedTrainingStage && lastStatusCommand != Status.none)
 					playIncorrectTrainingCommand();
@@ -6651,11 +7118,13 @@ weapon.firingRange);
 				lastStatusCommand = Status.none;
 			}
 
-			if (currentStage == TrainingStages.levelOut2) {
+			if (currentStage == TrainingStages.levelOut2)
+			{
 				completedTrainingStage = virtualNoseAngle == 0 && bankAngle == 0;
 			}
 
-			if (currentStage == TrainingStages.barrelRoll) {
+			if (currentStage == TrainingStages.barrelRoll)
+			{
 				completedTrainingStage = DSound.isPlaying(barrelRollSound) && bankAngle > 0;
 				if (!completedTrainingStage && (bankAngle < 0 || rollState == RollState.aileronRoll || rollState == RollState.loop))
 					playIncorrectTrainingCommand();
@@ -6663,21 +7132,25 @@ weapon.firingRange);
 					incorrectCommand = false;
 			}
 
-			if (currentStage == TrainingStages.comeOutOfBarrelRoll) {
+			if (currentStage == TrainingStages.comeOutOfBarrelRoll)
+			{
 				completedTrainingStage = !DSound.isPlaying(barrelRollSound);
 			}
 
-			if (currentStage == TrainingStages.splitS) {
+			if (currentStage == TrainingStages.splitS)
+			{
 				//Stages are handled by roll()
 			}
 
-			if (currentStage == TrainingStages.loop) {
+			if (currentStage == TrainingStages.loop)
+			{
 				if (DXInput.isJSEnabled())
 					playTrainingMessage();
 				//...
 			}
 
-			if (currentStage == TrainingStages.hudCourse) {
+			if (currentStage == TrainingStages.hudCourse)
+			{
 				completedTrainingStage = lastStatusCommand == Status.course;
 				if (!completedTrainingStage && lastStatusCommand != Status.none)
 					playIncorrectTrainingCommand();
@@ -6685,8 +7158,10 @@ weapon.firingRange);
 				lastStatusCommand = Status.none;
 			}
 
-			if (currentStage == TrainingStages.lockOnFighter1) {
-				if (saidInstructions) {
+			if (currentStage == TrainingStages.lockOnFighter1)
+			{
+				if (saidInstructions)
+				{
 					int dir = Degrees.getDegreeValue(direction + 10);
 					float px = x;
 					float py = y;
@@ -6697,11 +7172,13 @@ weapon.firingRange);
 				completedTrainingStage = weapon.isValidLock() && weapon.getLockedTarget().name.Equals("f1");
 			}
 
-			if (currentStage == TrainingStages.autoElevateToFighter1) {
+			if (currentStage == TrainingStages.autoElevateToFighter1)
+			{
 				completedTrainingStage = isElevating;
 			}
 
-			if (currentStage == TrainingStages.matchFighter1Altitude) {
+			if (currentStage == TrainingStages.matchFighter1Altitude)
+			{
 				int dir = Degrees.getDegreeValue(direction + 10);
 				float px = x;
 				float py = y;
@@ -6711,8 +7188,10 @@ weapon.firingRange);
 				completedTrainingStage = weapon.isValidLock() && z == weapon.getLockedTarget().z && DSound.isPlaying(targetSolutionSound); //otherwise trainer talks before solution kicks in.
 			}
 
-			if (currentStage == TrainingStages.solidToneOnFighter1) {
-				if (!saidInstructions) {
+			if (currentStage == TrainingStages.solidToneOnFighter1)
+			{
+				if (!saidInstructions)
+				{
 					int dir = Degrees.getDegreeValue(direction + 10);
 					float px = x;
 					float py = y;
@@ -6724,14 +7203,17 @@ weapon.firingRange);
 				//...
 			}
 
-			if (currentStage == TrainingStages.killFighter1) {
+			if (currentStage == TrainingStages.killFighter1)
+			{
 				completedTrainingStage = kf;
 				if (completedTrainingStage)
 					kf = false;
 			}
 
-			if (currentStage == TrainingStages.lockOnFighter2) {
-				if (saidInstructions) {
+			if (currentStage == TrainingStages.lockOnFighter2)
+			{
+				if (saidInstructions)
+				{
 					float px = x, py = y;
 					int dir = Degrees.getDegreeValue(direction + 180);
 					Degrees.moveObject(ref px, ref py, dir, 1f, 2f);
@@ -6743,13 +7225,16 @@ weapon.firingRange);
 				completedTrainingStage = weapon.isValidLock() && weapon.getLockedTarget().name.Equals("f2");
 			}
 
-			if (currentStage == TrainingStages.distanceBetweenFighter2) {
+			if (currentStage == TrainingStages.distanceBetweenFighter2)
+			{
 				completedTrainingStage = weapon.isValidLock() && getPosition(weapon.getLockedTarget()).distance >= 6.0;
 			}
 
-			if (currentStage == TrainingStages.splitS2) {
+			if (currentStage == TrainingStages.splitS2)
+			{
 				completedTrainingStage = weapon.isValidLock() && getPosition(weapon.getLockedTarget()).isAhead;
-				if (completedTrainingStage) {
+				if (completedTrainingStage)
+				{
 					float px = x, py = y;
 					int dir = Degrees.getDegreeValue(direction);
 					Degrees.moveObject(ref px, ref py, dir, 1f, 2f);
@@ -6759,7 +7244,8 @@ weapon.firingRange);
 				}
 			}
 
-			if (currentStage == TrainingStages.killFighter2) {
+			if (currentStage == TrainingStages.killFighter2)
+			{
 				// Both jets hold still in this stage, so keep the target at your height: the beeps only play
 				// when it's within firing range, and that includes being within 300 feet above or below you.
 				if (Mission.trainer != null && !kf)
@@ -6769,14 +7255,17 @@ weapon.firingRange);
 					kf = false;
 			}
 
-			if (currentStage == TrainingStages.killFighter3) {
+			if (currentStage == TrainingStages.killFighter3)
+			{
 				completedTrainingStage = kf;
 				if (completedTrainingStage)
 					kf = false;
 			}
 
-			if (currentStage == TrainingStages.descendTo5000) {
-				if (!saidInstructions) {
+			if (currentStage == TrainingStages.descendTo5000)
+			{
+				if (!saidInstructions)
+				{
 					requestLand();
 					x = 0f;
 					y = 10f;
@@ -6785,35 +7274,43 @@ weapon.firingRange);
 				completedTrainingStage = z <= 5000.0;
 			}
 
-			if (currentStage == TrainingStages.levelOut3) {
+			if (currentStage == TrainingStages.levelOut3)
+			{
 				completedTrainingStage = virtualNoseAngle == 0;
 			}
 
-			if (currentStage == TrainingStages.threeMilesAway) {
+			if (currentStage == TrainingStages.threeMilesAway)
+			{
 				completedTrainingStage = getPosition(Mission.landingBeacon).distance <= 5f;
 			}
 
-			if (currentStage == TrainingStages.slowToStallWarning) {
+			if (currentStage == TrainingStages.slowToStallWarning)
+			{
 				completedTrainingStage = speed <= trainingApproachSpeed;
 			}
 
-			if (currentStage == TrainingStages.descendTo1000) {
+			if (currentStage == TrainingStages.descendTo1000)
+			{
 				completedTrainingStage = z <= 1000f;
 			}
 
-			if (currentStage == TrainingStages.takeOutGear) {
+			if (currentStage == TrainingStages.takeOutGear)
+			{
 				completedTrainingStage = !isLandingGearRetracted;
 			}
 
-			if (currentStage == TrainingStages.land) {
+			if (currentStage == TrainingStages.land)
+			{
 				completedTrainingStage = cause == Interaction.Cause.successfulLanding;
-				if (completedTrainingStage) {
+				if (completedTrainingStage)
+				{
 					currentStage = TrainingStages.goodLanding;
 					Mission.trainingFinished = true;
 					saidInstructions = false;
 					playTrainingMessage();
 				}
-				if (cause == Interaction.Cause.destroyedByImpact) {
+				if (cause == Interaction.Cause.destroyedByImpact)
+				{
 					saidInstructions = false;
 					completedTrainingStage = true;
 					currentStage = TrainingStages.badLanding;
@@ -6822,8 +7319,10 @@ weapon.firingRange);
 				}
 			}
 
-			if (!completedTrainingStage) {
-				if (currentStage != TrainingStages.loop) { //loop only plays if js active
+			if (!completedTrainingStage)
+			{
+				if (currentStage != TrainingStages.loop)
+				{ //loop only plays if js active
 					bool firstTime = !saidInstructions;
 					playTrainingMessage();
 					if (firstTime)
@@ -6833,7 +7332,8 @@ weapon.firingRange);
 					Mission.createNewTrainer(Mission.trainer = new Aircraft(0, 1000, "f1", true, false, false));
 				if (!saidInstructions && currentStage == TrainingStages.lockOnFighter2)
 					Mission.createNewTrainer(Mission.trainer = new Aircraft(0, 1000, "f2", false, true, false));
-				if (!saidInstructions && currentStage == TrainingStages.killFighter3) {
+				if (!saidInstructions && currentStage == TrainingStages.killFighter3)
+				{
 					Mission.createNewTrainer(Mission.trainer = new Aircraft(0, 1500, "f3", false, false, true));
 					float px = x;
 					float py = y;
@@ -6843,7 +7343,9 @@ weapon.firingRange);
 				}
 
 				saidInstructions = true;
-			} else {
+			}
+			else
+			{
 				if (currentStage == TrainingStages.hudCourse || currentStage == TrainingStages.killFighter2)
 					stopSound(aileronRollSound);
 				currentStage++;
@@ -6858,7 +7360,6 @@ weapon.firingRange);
 		/// <param name="file">The file name to play. It should be an Ogg file.</param>
 		private void playTrainingMessage(String file)
 		{
-			lastTrainingFile = file;
 			Common.playUntilKeyPress(file);
 		}
 
@@ -6866,7 +7367,8 @@ weapon.firingRange);
 		{
 			if (saidInstructions)
 				return;
-			if (TDV.Tutorial.TutorialSession.active) {
+			if (TDV.Tutorial.TutorialSession.active)
+			{
 				speakStage();
 				return;
 			}
@@ -6877,11 +7379,13 @@ weapon.firingRange);
 			String[] files = Directory.GetFiles(DSound.SoundPath, mask, new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive });
 			Array.Sort(files);
 			List<String> filtered = new List<string>();
-			for (int i = 0; i < files.Length; i++) {
+			for (int i = 0; i < files.Length; i++)
+			{
 				if (regEx.IsMatch(files[i]))
 					filtered.Add(files[i]);
 			}
-			foreach (String file in filtered) {
+			foreach (String file in filtered)
+			{
 				if (!file.Contains("_") || (file.Contains("_k") && !DXInput.isJSEnabled()) || (file.Contains("_j") && DXInput.isJSEnabled()))
 					playTrainingMessage(file);
 			}
@@ -6891,7 +7395,8 @@ weapon.firingRange);
 		{
 			if (incorrectCommand)
 				return;
-			if (TDV.Tutorial.TutorialSession.active) {
+			if (TDV.Tutorial.TutorialSession.active)
+			{
 				speakIncorrect();
 				incorrectCommand = true;
 				return;
@@ -6905,23 +7410,27 @@ weapon.firingRange);
 		{
 			if (requestedLand)
 				return false;
-			if (Options.mode == Options.Modes.racing) {
+			if (Options.mode == Options.Modes.racing)
+			{
 				if (cause == Interaction.Cause.successfulLanding || cause == Interaction.Cause.quitGame || damage <= 0 || Options.autoPlay || Common.ACBMode || !(Common.getRandom(1, 3) == 1))
 					return false;
-				if (!isAI && Interaction.getRanks() == null) {
+				if (!isAI && Interaction.getRanks() == null)
+				{
 					OggBuffer l = DSound.loadOgg(DSound.NSoundPath + "/ld1.ogg");
 					l.play();
 					while (l.isPlaying())
 						Thread.Sleep(100);
 					l.stopOgg();
-					l = null;
 					((Aircraft)Mission.player).requestLand();
 					return true;
-				} else
+				}
+				else
 					return false;
 			} //if racing mode
-			else if (Options.mode == Options.Modes.deathMatch && !Options.isStrikeMission) { //Death match land will not block kill on this craft.
-				if (isAI && !Options.autoPlay && !Common.ACBMode && Interaction.length == 3 && Common.getRandom(1, 3) == 1) {
+			else if (Options.mode == Options.Modes.deathMatch && !Options.isStrikeMission)
+			{ //Death match land will not block kill on this craft.
+				if (isAI && !Options.autoPlay && !Common.ACBMode && Interaction.length == 3 && Common.getRandom(1, 3) == 1)
+				{
 					// Every plane waits here until the tower has finished, the player's too, so the tone for the jet that was
 					// just shot down would go on through the whole call.
 					((Aircraft)Mission.player).stopLockTone();
@@ -6932,7 +7441,6 @@ weapon.firingRange);
 					while (l.isPlaying())
 						Thread.Sleep(100);
 					l.stopOgg();
-					l = null;
 					((Aircraft)Mission.player).requestLand();
 				}
 			}
@@ -6949,7 +7457,8 @@ weapon.firingRange);
 
 		private void playCourseClick()
 		{
-			if (direction != lastDirection) {
+			if (direction != lastDirection)
+			{
 				float x = 0;
 				float y = 0;
 				float z = 0;
